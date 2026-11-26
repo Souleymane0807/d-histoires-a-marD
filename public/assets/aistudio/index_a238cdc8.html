@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14102b">
+<title>Rideau – Séries dramatiques à regarder</title>
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Rideau">
+<link rel="manifest" id="mf">
+<link rel="apple-touch-icon" id="ai">
+<style>
+:root{--bg:#14102b;--s:#231c46;--s2:#33295f;--tx:#f6f2ff;--mu:#a99fcf;--ac:#ffb020;--rd:#ff4d6d;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*,*::before,*::after{box-sizing:inherit}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+[hidden]{display:none!important}
+button{font:inherit;color:inherit;cursor:pointer;border:0}
+button:focus-visible,input:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
+.wrap{max-width:980px;margin:0 auto;padding:0 16px 48px}
+h1,h2,h3,.ser{font-family:Georgia,"Times New Roman",serif;line-height:1.15;margin:0}
+.top{display:flex;align-items:center;justify-content:space-between;padding:18px 0}
+.logo{font:700 26px Georgia,serif;letter-spacing:.5px;background:none;color:var(--tx);padding:0}
+.logo i{color:var(--rd)}
+.sub{color:var(--mu);font-size:14px}
+.hero{border-radius:20px;padding:28px 22px 24px;min-height:300px;display:flex;flex-direction:column;justify-content:flex-end;gap:12px;background:linear-gradient(160deg,var(--c1),var(--c2));position:relative;overflow:hidden}
+.hero::after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,rgba(20,16,43,.85),transparent 65%)}
+.hero>*{position:relative;z-index:1}
+.hero h1{font-size:clamp(34px,8vw,56px);max-width:12em}
+.hero p{margin:0;max-width:34em;color:#ffe9ee}
+.btn{background:var(--ac);color:#2a1a00;font-weight:700;padding:13px 22px;border-radius:999px;align-self:flex-start}
+.btn.ghost{background:var(--s2);color:var(--tx)}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:22px 0 14px}
+.chip{background:var(--s);color:var(--mu);padding:8px 16px;border-radius:999px;white-space:nowrap}
+.chip[aria-pressed=true]{background:var(--tx);color:var(--bg);font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
+@media(min-width:640px){.grid{grid-template-columns:repeat(4,1fr)}}
+.card{background:none;padding:0;text-align:left}
+.po{aspect-ratio:9/14;border-radius:14px;background:linear-gradient(165deg,var(--c1),var(--c2));display:flex;align-items:flex-end;padding:12px;font:700 19px/1.15 Georgia,serif;position:relative;overflow:hidden}
+.po::after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,rgba(20,16,43,.7),transparent 60%)}
+.po span{position:relative;z-index:1}
+.card small{display:block;color:var(--mu);margin-top:6px}
+.back{background:none;color:var(--mu);padding:6px 0 14px}
+.det{display:grid;gap:20px}
+@media(min-width:700px){.det{grid-template-columns:260px 1fr;align-items:start}}
+.det .po{font-size:24px}
+.det h2{font-size:34px;margin-bottom:8px}
+.eps{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:16px}
+@media(min-width:500px){.eps{grid-template-columns:repeat(8,1fr)}}
+.ep{background:var(--s);border-radius:10px;padding:12px 0;font-weight:600;position:relative}
+.ep.lk{color:var(--mu)}
+.ep.lk::after{content:"🔒";position:absolute;top:1px;right:3px;font-size:10px}
+.ep:hover{background:var(--s2)}
+.ov{position:fixed;inset:0;z-index:20;background:rgba(10,7,24,.97);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:env(safe-area-inset-top,0px) 12px env(safe-area-inset-bottom,0px)}
+.bar{display:flex;gap:10px;align-items:center;width:100%;max-width:420px;justify-content:space-between}
+.x{background:var(--s2);border-radius:999px;padding:9px 16px}
+.fr{aspect-ratio:9/16;height:min(72dvh,calc(92vw*16/9));border-radius:16px;overflow:hidden;background:linear-gradient(165deg,var(--c1),var(--c2));position:relative}
+.fr iframe,.fr video{width:100%;height:100%;border:0;background:#000}
+.ph{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;gap:8px;background:rgba(20,16,43,.45)}
+.ph b{font:700 28px Georgia,serif}
+.ph span{color:#ffe9ee;font-size:14px}
+.pw{background:var(--s);border-radius:20px;padding:24px;max-width:420px;width:100%;max-height:92dvh;overflow:auto;display:grid;gap:14px}
+.pw h3{font-size:26px}
+.pw p{margin:0;color:var(--mu)}
+.pay{display:grid;gap:8px}
+.pay button{background:var(--s2);padding:13px;border-radius:12px;text-align:left;font-weight:600}
+.pay button small{display:block;font-weight:400;color:var(--mu)}
+.code{display:flex;gap:8px}
+.code input{flex:1;min-width:0;background:var(--bg);color:var(--tx);border:1px solid var(--s2);border-radius:12px;padding:12px;font:inherit;text-transform:uppercase}
+.msg{min-height:1.3em;font-size:14px;color:var(--rd)}
+.msg.ok{color:#5be3a0}
+footer{margin-top:40px;color:var(--mu);font-size:13px;text-align:center}
+.inst{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:10;max-width:520px;margin:0 auto;background:var(--s2);border-radius:16px;padding:12px 14px;display:flex;gap:10px;align-items:center;justify-content:space-between;box-shadow:0 8px 30px rgba(0,0,0,.5)}
+.inst span{font-size:14px;line-height:1.35}
+.inst .btn{padding:10px 18px;flex:none}
+@media(prefers-reduced-motion:no-preference){.card .po{transition:transform .2s}.card:hover .po{transform:translateY(-3px)}}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<div class="ov" id="pl" hidden></div>
+<div class="ov" id="pw" hidden></div>
+<div class="inst" id="inst" hidden><span id="it">Installe Rideau sur ton écran d’accueil.</span><button class="btn" id="ib" onclick="installer()">Installer</button><button class="x" aria-label="Fermer" onclick="$('#inst').hidden=true">×</button></div>
+<script>
+/* ===== CONFIGURATION (à modifier) ===== */
+const CFG={
+  nom:"Rideau",
+  wa:"2250700000000",                 // ton numéro WhatsApp, format international sans +
+  prixSerie:500, prixTout:2000,       // en FCFA
+  codes:{"RIDEAU-TOUT":"*","HERITAGE-500":"heritage"} // codes remis après paiement
+};
+/* Vidéos : un identifiant YouTube (non répertorié) ou une URL .mp4 par épisode, dans l’ordre.
+   Exemple : heritage:["dQw4w9WgXcQ","https://monsite.com/ep2.mp4"] */
+const VIDEOS={heritage:[],mariage:[],trahison:[],belle:[]};
+const SERIES=[
+{id:"heritage",t:"L’héritage maudit",cat:"Famille",c:["#ff4d6d","#4a1a6b"],eps:20,free:4,syn:"À la mort de son père, Aya découvre qu’un frère inconnu réclame la même maison à Cocody. Un testament, trois familles, un secret que chacun préfère enterrer."},
+{id:"mariage",t:"Mariage sans amour",cat:"Romance",c:["#ffb020","#8a1c4a"],eps:20,free:4,syn:"Mariée de force à un homme qu’elle ne connaît pas, Fatou promet de tenir un an. Mais son mari cache lui aussi une raison de dire oui."},
+{id:"trahison",t:"Trahison à Marcory",cat:"Suspense",c:["#2dd4bf","#1b2a6b"],eps:20,free:4,syn:"Quand l’associé de Koffi disparaît avec la caisse de leur maquis, tout le quartier a une théorie. Une seule est vraie."},
+{id:"belle",t:"Belle-mère",cat:"Famille",c:["#a78bfa","#7a1f3d"],eps:20,free:4,syn:"Mireille arrive dans la famille Kouassi avec le sourire. Sa belle-mère, elle, a déjà décidé de la faire partir avant la fin du mois."}
+];
+/* ===== ÉTAT ===== */
+let U={};try{U=JSON.parse(localStorage.getItem("rideau")||"{}")}catch(e){}
+const save=()=>{try{localStorage.setItem("rideau",JSON.stringify(U))}catch(e){}};
+let cat="Tout";
+const $=s=>document.querySelector(s);
+const S=id=>SERIES.find(x=>x.id===id);
+const can=(s,n)=>n<=s.free||U["*"]||U[s.id];
+const sty=s=>`--c1:${s.c[0]};--c2:${s.c[1]}`;
+/* ===== ACCUEIL ===== */
+function home(){
+  const f=SERIES[0],cats=["Tout",...new Set(SERIES.map(s=>s.cat))];
+  $("#app").innerHTML=`
+  <div class="top"><button class="logo" onclick="location.hash=''">${CFG.nom}<i>.</i></button><span class="sub">Séries à regarder en vertical</span></div>
+  <div class="hero" style="${sty(f)}"><h1>${f.t}</h1><p>${f.syn}</p>
+  <button class="btn" onclick="location.hash='${f.id}'">Regarder les ${f.free} premiers épisodes gratuits</button></div>
+  <div class="chips" role="group" aria-label="Catégories">${cats.map(c=>`<button class="chip" aria-pressed="${c===cat}" onclick="cat='${c}';home()">${c}</button>`).join("")}</div>
+  <div class="grid">${SERIES.filter(s=>cat==="Tout"||s.cat===cat).map(s=>`
+    <button class="card" onclick="location.hash='${s.id}'"><div class="po" style="${sty(s)}"><span>${s.t}</span></div><small>${s.cat} · ${s.eps} épisodes</small></button>`).join("")}</div>
+  <footer>${CFG.nom} · Nouveaux épisodes chaque jour</footer>`;
+}
+/* ===== PAGE SÉRIE ===== */
+function serie(s){
+  const ok=U["*"]||U[s.id];
+  $("#app").innerHTML=`
+  <div class="top"><button class="logo" onclick="location.hash=''">${CFG.nom}<i>.</i></button></div>
+  <button class="back" onclick="location.hash=''">← Toutes les séries</button>
+  <div class="det"><div class="po" style="${sty(s)}"><span>${s.t}</span></div>
+  <div><h2>${s.t}</h2><p class="sub">${s.cat} · ${s.eps} épisodes · ${s.free} gratuits</p><p>${s.syn}</p>
+  <button class="btn" onclick="play('${s.id}',1)">Commencer l’épisode 1</button>
+  ${ok?`<p class="sub">Série débloquée.</p>`:` <button class="btn ghost" onclick="paywall('${s.id}')">Débloquer la suite</button>`}
+  <div class="eps">${Array.from({length:s.eps},(_,i)=>`<button class="ep ${can(s,i+1)?"":"lk"}" aria-label="Épisode ${i+1}${can(s,i+1)?"":" verrouillé"}" onclick="play('${s.id}',${i+1})">${i+1}</button>`).join("")}</div></div></div>`;
+  scrollTo(0,0);
+}
+/* ===== LECTEUR ===== */
+function play(id,n){
+  const s=S(id);
+  if(!can(s,n)){paywall(id);return}
+  const v=(VIDEOS[id]||[])[n-1];
+  let media;
+  if(!v)media=`<div class="ph"><b>${s.t}</b><span>Épisode ${n}</span><span>Ajoute ta vidéo dans VIDEOS.${id}</span></div>`;
+  else if(/^https?:.*\.(mp4|webm)/i.test(v))media=`<video src="${v}" controls autoplay playsinline></video>`;
+  else media=`<iframe src="https://www.youtube-nocookie.com/embed/${v}?playsinline=1&rel=0&autoplay=1" allow="autoplay;encrypted-media;fullscreen" allowfullscreen title="${s.t}, épisode ${n}"></iframe>`;
+  const p=$("#pl");p.hidden=false;
+  p.innerHTML=`<div class="bar"><button class="x" onclick="closePl()">Fermer</button><span>${s.t} · Épisode ${n}/${s.eps}</span></div>
+  <div class="fr" style="${sty(s)}">${media}</div>
+  <div class="bar">${n>1?`<button class="x" onclick="play('${id}',${n-1})">Précédent</button>`:"<span></span>"}${n<s.eps?`<button class="btn" onclick="play('${id}',${n+1})">Épisode suivant</button>`:"<span class='sub'>Fin de la saison</span>"}</div>`;
+}
+function closePl(){$("#pl").hidden=true;$("#pl").innerHTML=""}
+/* ===== PAIEMENT ===== */
+function paywall(id){
+  const s=S(id),w=$("#pw");closePl();w.hidden=false;
+  w.innerHTML=`<div class="pw" role="dialog" aria-modal="true" aria-label="Débloquer la suite">
+  <h3>Débloque la suite de « ${s.t} »</h3>
+  <p>${CFG.prixSerie} FCFA pour cette série, ou ${CFG.prixTout} FCFA pour toutes les séries pendant 30 jours.</p>
+  <div class="pay">${["Orange Money","MTN MoMo","Wave"].map(m=>`<button onclick="wa('${id}','${m}')">${m}<small>Paie, puis reçois ton code sur WhatsApp</small></button>`).join("")}</div>
+  <label for="cd" class="sub">Tu as déjà un code ?</label>
+  <div class="code"><input id="cd" placeholder="Ton code" autocomplete="off"><button class="btn" onclick="redeem('${id}')">Valider</button></div>
+  <div class="msg" id="mg" role="status"></div>
+  <button class="x" onclick="$('#pw').hidden=true">Plus tard</button></div>`;
+}
+function wa(id,m){
+  const s=S(id),t=`Bonjour, je veux débloquer « ${s.t} » (${CFG.prixSerie} FCFA) avec ${m}.`;
+  window.open(`https://wa.me/${CFG.wa}?text=${encodeURIComponent(t)}`,"_blank");
+}
+function redeem(id){
+  const c=$("#cd").value.trim().toUpperCase(),r=CFG.codes[c],m=$("#mg");
+  if(!r){m.className="msg";m.textContent="Code invalide. Vérifie les lettres et les tirets.";return}
+  U[r]=true;save();m.className="msg ok";m.textContent="Code accepté. Bon visionnage !";
+  setTimeout(()=>{$("#pw").hidden=true;route();play(id,Math.min(S(id).free+1,S(id).eps))},700);
+}
+/* ===== ROUTAGE ===== */
+function route(){
+  const s=S(location.hash.slice(1));
+  s?serie(s):home();
+}
+addEventListener("hashchange",route);
+addEventListener("keydown",e=>{if(e.key==="Escape"){closePl();$("#pw").hidden=true}});
+route();
+/* ===== INSTALLATION SUR L’ÉCRAN D’ACCUEIL (PWA) ===== */
+function icone(t){const c=document.createElement("canvas");c.width=c.height=t;const x=c.getContext("2d");
+  const g=x.createLinearGradient(0,0,t,t);g.addColorStop(0,"#ff4d6d");g.addColorStop(1,"#4a1a6b");
+  x.fillStyle=g;x.fillRect(0,0,t,t);x.fillStyle="#fff";x.font=`bold ${Math.round(t*.6)}px Georgia,serif`;
+  x.textAlign="center";x.textBaseline="middle";x.fillText("R",t/2,t*.54);return c.toDataURL("image/png")}
+try{
+  const a=icone(192),b=icone(512),base=location.href.split("#")[0].split("?")[0];
+  $("#ai").href=a;
+  const man={name:CFG.nom+" – Séries dramatiques",short_name:CFG.nom,lang:"fr",start_url:base,scope:base.replace(/[^/]*$/,""),display:"standalone",orientation:"portrait",background_color:"#14102b",theme_color:"#14102b",icons:[{src:a,sizes:"192x192",type:"image/png",purpose:"any maskable"},{src:b,sizes:"512x512",type:"image/png",purpose:"any maskable"}]};
+  $("#mf").href=URL.createObjectURL(new Blob([JSON.stringify(man)],{type:"application/manifest+json"}));
+}catch(e){}
+const isApp=()=>matchMedia("(display-mode: standalone)").matches||navigator.standalone;
+const isIos=/iphone|ipad|ipod/i.test(navigator.userAgent);
+let dp=null;
+addEventListener("beforeinstallprompt",e=>{e.preventDefault();dp=e});
+function installer(){
+  if(dp){dp.prompt();dp.userChoice.finally(()=>{dp=null;$("#inst").hidden=true});return}
+  $("#it").textContent=isIos?"Touche le bouton Partager, puis « Sur l’écran d’accueil ».":"Ouvre le menu ⋮ du navigateur, puis « Installer l’application » ou « Ajouter à l’écran d’accueil ».";
+  $("#ib").hidden=true;
+}
+if(!isApp())setTimeout(()=>{$("#inst").hidden=false},1500);
+if("serviceWorker" in navigator&&location.protocol.indexOf("http")===0)navigator.serviceWorker.register("sw.js").catch(()=>{});
+</script>
+</body>
+</html>

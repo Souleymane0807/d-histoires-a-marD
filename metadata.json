@@ -1,0 +1,6 @@
+{
+  "name": "Rideau – Séries dramatiques",
+  "description": "Séries dramatiques verticales à regarder partout. Premiers épisodes gratuits et déblocage par Mobile Money ou code d'accès.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

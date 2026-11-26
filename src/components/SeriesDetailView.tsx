@@ -1,0 +1,381 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Bookmark, Check, Lock, LockOpen, Play, Share2, Star } from 'lucide-react';
+import { countFreeEpisodes, formatFCFA, isEpisodeUnlocked, isSeriesUnlocked } from '../data/catalog';
+import { EpisodeProgress, RideauConfig, Series, UnlockMap } from '../types';
+import { PosterArt } from './PosterArt';
+
+interface SeriesDetailViewProps {
+  series: Series;
+  config: RideauConfig;
+  unlocks: UnlockMap;
+  progress?: EpisodeProgress;
+  isFavorite: boolean;
+  isAdmin?: boolean;
+  userRating?: number;
+  onBack: () => void;
+  onPlayEpisode: (seriesId: string, episodeNum: number) => void;
+  onOpenPaywall: (seriesId: string) => void;
+  onToggleFavorite: (seriesId: string) => void;
+  onRateSeries: (seriesId: string, stars: number) => void;
+}
+
+export const SeriesDetailView: React.FC<SeriesDetailViewProps> = ({
+  series,
+  config,
+  unlocks,
+  progress,
+  isFavorite,
+  isAdmin = false,
+  userRating,
+  onBack,
+  onPlayEpisode,
+  onOpenPaywall,
+  onToggleFavorite,
+  onRateSeries,
+}) => {
+  const [shareFeedback, setShareFeedback] = useState<'shared' | 'copied' | null>(null);
+  const [hoverRating, setHoverRating] = useState<number | null>(null);
+  const [justRated, setJustRated] = useState(false);
+  const shareTimerRef = useRef<number | null>(null);
+  const rateTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setShareFeedback(null);
+    setHoverRating(null);
+    setJustRated(false);
+    return () => {
+      if (shareTimerRef.current !== null) {
+        window.clearTimeout(shareTimerRef.current);
+      }
+      if (rateTimerRef.current !== null) {
+        window.clearTimeout(rateTimerRef.current);
+      }
+    };
+  }, [series.id]);
+
+  const unlockedAll = isAdmin || isSeriesUnlocked(series.id, unlocks);
+  const freeCount = countFreeEpisodes(series);
+  const resumeEp = progress?.lastEpisode && progress.lastEpisode <= series.eps ? progress.lastEpisode : 1;
+  const watchedSet = new Set(progress?.watched || []);
+  const watchedCount = watchedSet.size;
+  const activeRating = hoverRating ?? userRating ?? 0;
+
+  const showShareStatus = (status: 'shared' | 'copied') => {
+    setShareFeedback(status);
+    if (shareTimerRef.current !== null) {
+      window.clearTimeout(shareTimerRef.current);
+    }
+    shareTimerRef.current = window.setTimeout(() => {
+      setShareFeedback(null);
+    }, 2400);
+  };
+
+  const handleShare = async () => {
+    const deepLink = `${window.location.origin}${window.location.pathname}${window.location.search}#${series.id}`;
+    const shareTitle = `${series.t} · ${config.nom}`;
+    const shareText = `Découvre « ${series.t} » (${series.eps} épisodes verticaux) sur ${config.nom} !`;
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: shareTitle,
+          text: shareText,
+          url: deepLink,
+        });
+        showShareStatus('shared');
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          return;
+        }
+      }
+    }
+
+    let copied = false;
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(deepLink);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (!copied) {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = deepLink;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (copied) {
+      showShareStatus('copied');
+    }
+  };
+
+  const handleSelectRating = (stars: number) => {
+    onRateSeries(series.id, stars);
+    setJustRated(true);
+    if (rateTimerRef.current !== null) {
+      window.clearTimeout(rateTimerRef.current);
+    }
+    rateTimerRef.current = window.setTimeout(() => {
+      setJustRated(false);
+    }, 2400);
+  };
+
+  return (
+    <section className="space-y-8 pt-2">
+      <button
+        type="button"
+        onClick={onBack}
+        className="inline-flex min-h-[44px] items-center gap-2 text-sm font-medium text-[var(--rideau-muted)] transition-colors hover:text-[var(--rideau-text)]"
+      >
+        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+        <span>Toutes les séries</span>
+      </button>
+
+      <div className="grid gap-8 md:grid-cols-[260px_1fr] md:items-start">
+        {/* Left column: Vertical Poster */}
+        <div className="mx-auto w-full max-w-[260px] md:mx-0">
+          <PosterArt
+            series={series}
+            size="lg"
+            showBadgeText={
+              isAdmin ? 'Accès Admin' : unlockedAll ? 'Débloquée' : `${freeCount} gratuits`
+            }
+          />
+        </div>
+
+        {/* Right column: Editorial details & Episode selector */}
+        <div className="space-y-6">
+          <div className="space-y-3">
+            <p className="text-sm font-medium text-[var(--rideau-muted)]">
+              <span>{series.cat}</span>
+              <span aria-hidden="true"> · </span>
+              <span className="tabular-nums">{series.eps} épisodes</span>
+              <span aria-hidden="true"> · </span>
+              <span className="tabular-nums">{freeCount} gratuits</span>
+              <span aria-hidden="true"> · </span>
+              <span>{series.location}</span>
+              {typeof series.rating === 'number' && (
+                <>
+                  <span aria-hidden="true"> · </span>
+                  <span className="text-[#ffb020] tabular-nums">
+                    ★ {series.rating.toFixed(1).replace('.', ',')}
+                  </span>
+                </>
+              )}
+            </p>
+
+            <h1 className="font-serif text-3xl font-bold text-[var(--rideau-text)] sm:text-4xl text-balance">
+              {series.t}
+            </h1>
+
+            <p className="max-w-2xl text-base leading-relaxed text-[var(--rideau-text)]/85">
+              {series.syn}
+            </p>
+          </div>
+
+          {/* Primary Actions */}
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => onPlayEpisode(series.id, resumeEp)}
+              className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-[#ffb020] px-6 py-3 text-sm font-bold text-[#2a1a00] transition-transform duration-150 hover:bg-[#ffc048] active:scale-[0.98] whitespace-nowrap shrink-0"
+            >
+              <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+              <span>
+                {progress?.lastEpisode
+                  ? `Reprendre l’épisode ${resumeEp}`
+                  : 'Commencer l’épisode 1'}
+              </span>
+            </button>
+
+            {!unlockedAll ? (
+              <button
+                type="button"
+                onClick={() => onOpenPaywall(series.id)}
+                className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-[var(--rideau-surface-2)] px-5 py-3 text-sm font-semibold text-[var(--rideau-text)] transition-colors hover:bg-[var(--rideau-surface-3)] whitespace-nowrap shrink-0"
+              >
+                <Lock className="h-4 w-4 text-[#ffb020]" aria-hidden="true" />
+                <span>Débloquer la suite · {formatFCFA(config.prixSerie)}</span>
+              </button>
+            ) : (
+              <span className="inline-flex min-h-[44px] items-center gap-2 px-2 text-sm font-medium text-[#5be3a0]">
+                <LockOpen className="h-4 w-4" aria-hidden="true" />
+                <span>
+                  {isAdmin
+                    ? 'Accès administrateur · Tous les épisodes ouverts'
+                    : 'Série entièrement débloquée'}
+                </span>
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onToggleFavorite(series.id)}
+              aria-pressed={isFavorite}
+              className="inline-flex min-h-[48px] items-center gap-2 rounded-full border border-[var(--rideau-border)] bg-[var(--rideau-surface)] px-5 py-3 text-sm font-medium text-[var(--rideau-text)] transition-colors hover:bg-[var(--rideau-surface-2)] whitespace-nowrap shrink-0"
+            >
+              <Bookmark
+                className={`h-4 w-4 ${isFavorite ? 'fill-[#ffb020] text-[#ffb020]' : 'text-[var(--rideau-muted)]'}`}
+                aria-hidden="true"
+              />
+              <span>{isFavorite ? 'Dans ma liste' : 'Ajouter à ma liste'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleShare()}
+              aria-live="polite"
+              className={`inline-flex min-h-[48px] items-center gap-2 rounded-full border px-5 py-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                shareFeedback
+                  ? 'border-[#5be3a0]/45 bg-[var(--rideau-surface-2)] text-[#5be3a0]'
+                  : 'border-[var(--rideau-border)] bg-[var(--rideau-surface)] text-[var(--rideau-text)] hover:bg-[var(--rideau-surface-2)]'
+              }`}
+            >
+              {shareFeedback ? (
+                <>
+                  <Check className="h-4 w-4" aria-hidden="true" />
+                  <span>{shareFeedback === 'shared' ? 'Partagé' : 'Lien copié'}</span>
+                </>
+              ) : (
+                <>
+                  <Share2 className="h-4 w-4 text-[var(--rideau-muted)]" aria-hidden="true" />
+                  <span>Partager</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* Simple Star Rating Row */}
+          <div className="border-t border-[var(--rideau-border)] pt-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="text-sm font-semibold text-[var(--rideau-text)]">
+                  {watchedCount > 0
+                    ? `Après ${watchedCount} épisode${watchedCount > 1 ? 's' : ''} vu${watchedCount > 1 ? 's' : ''} · Note cette série`
+                    : 'Regarde un épisode puis laisse ton avis'}
+                </p>
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className="text-xs text-[var(--rideau-muted)] tabular-nums"
+                >
+                  {typeof userRating === 'number' ? (
+                    <span className="text-[#ffb020] font-medium">
+                      Ta note : {userRating}/5{justRated ? ' · Merci pour ton avis !' : ''}
+                    </span>
+                  ) : (
+                    <span>
+                      Note moyenne : {(series.rating ?? 4.8).toFixed(1).replace('.', ',')}/5
+                    </span>
+                  )}
+                </p>
+              </div>
+
+              <div
+                role="group"
+                aria-label={`Noter la série ${series.t}`}
+                onMouseLeave={() => setHoverRating(null)}
+                className="flex items-center gap-1"
+              >
+                {[1, 2, 3, 4, 5].map((star) => {
+                  const isFilled = activeRating >= star;
+                  const isSelected = userRating === star;
+                  return (
+                    <button
+                      key={star}
+                      type="button"
+                      onClick={() => handleSelectRating(star)}
+                      onMouseEnter={() => setHoverRating(star)}
+                      aria-label={`Noter ${star} sur 5`}
+                      aria-pressed={isSelected}
+                      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full transition-transform duration-150 hover:scale-110 active:scale-95 focus-visible:outline-2 focus-visible:outline-[#ffb020]"
+                    >
+                      <Star
+                        className={`h-6 w-6 transition-colors ${
+                          isFilled
+                            ? 'fill-[#ffb020] text-[#ffb020]'
+                            : 'text-[var(--rideau-muted)]/60 hover:text-[#ffb020]'
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Episode Grid */}
+          <div className="border-t border-[var(--rideau-border)] pt-6">
+            <div className="mb-4 flex items-center justify-between gap-4">
+              <h2 className="font-serif text-xl font-bold text-[var(--rideau-text)]">
+                Épisodes
+              </h2>
+              <p className="text-xs text-[var(--rideau-muted)] tabular-nums">
+                {watchedSet.size}/{series.eps} regardés
+              </p>
+            </div>
+
+            <div className="grid grid-cols-5 gap-2.5 sm:grid-cols-8">
+              {Array.from({ length: series.eps }, (_, idx) => {
+                const ep = idx + 1;
+                const canPlay = isEpisodeUnlocked(series, ep, unlocks, isAdmin);
+                const isWatched = watchedSet.has(ep);
+                const isLast = progress?.lastEpisode === ep;
+
+                return (
+                  <button
+                    key={ep}
+                    type="button"
+                    onClick={() => {
+                      if (canPlay) {
+                        onPlayEpisode(series.id, ep);
+                      } else {
+                        onOpenPaywall(series.id);
+                      }
+                    }}
+                    aria-label={`Épisode ${ep}${canPlay ? '' : ' verrouillé'}${isWatched ? ', déjà vu' : ''}`}
+                    className={`relative flex min-h-[48px] flex-col items-center justify-center rounded-xl border text-sm font-semibold tabular-nums transition-colors ${
+                      isLast
+                        ? 'border-[#ffb020] bg-[var(--rideau-surface-2)] text-[#ffb020]'
+                        : canPlay
+                        ? 'border-[var(--rideau-border)] bg-[var(--rideau-surface)] text-[var(--rideau-text)] hover:bg-[var(--rideau-surface-2)]'
+                        : 'border-[var(--rideau-border)] bg-[var(--rideau-surface-muted)] text-[var(--rideau-muted)] hover:bg-[var(--rideau-surface-alt)]'
+                    }`}
+                  >
+                    <span>{ep}</span>
+                    {!canPlay && (
+                      <Lock
+                        className="absolute top-1.5 right-1.5 h-3 w-3 text-[var(--rideau-muted)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    {canPlay && isWatched && (
+                      <Check
+                        className="absolute top-1.5 right-1.5 h-3 w-3 text-[#5be3a0]"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};

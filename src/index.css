@@ -1,0 +1,133 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Playfair Display", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+:root {
+  --rideau-bg: #14102b;
+  --rideau-bg-alpha: rgba(20, 16, 43, 0.95);
+  --rideau-hero: #1b1538;
+  --rideau-surface: #1e173d;
+  --rideau-surface-alt: #231c46;
+  --rideau-surface-2: #2b2253;
+  --rideau-surface-3: #382d6a;
+  --rideau-surface-muted: #191335;
+  --rideau-overlay: rgba(10, 7, 24, 0.92);
+  --rideau-border: rgba(246, 242, 255, 0.1);
+  --rideau-text: #f6f2ff;
+  --rideau-muted: #b0a6d6;
+  --rideau-amber: #ffb020;
+  --rideau-rose: #ff4d6d;
+  --rideau-tpl-frame: #24a99f;
+  --rideau-tpl-navy: #0e354d;
+  --rideau-tpl-mint: #5ed6b9;
+  --rideau-tpl-light: #ffffff;
+  --rideau-tpl-light-text: #0e354d;
+  --rideau-tpl-light-muted: #475569;
+  --rideau-tpl-accent-text: #0f766e;
+  color-scheme: dark;
+}
+
+:root[data-theme="oled"] {
+  --rideau-bg: #000000;
+  --rideau-bg-alpha: rgba(0, 0, 0, 0.96);
+  --rideau-hero: #050507;
+  --rideau-surface: #0a0a0f;
+  --rideau-surface-alt: #0f0f16;
+  --rideau-surface-2: #15151f;
+  --rideau-surface-3: #20202e;
+  --rideau-surface-muted: #050508;
+  --rideau-overlay: rgba(0, 0, 0, 0.96);
+  --rideau-border: rgba(246, 242, 255, 0.12);
+  --rideau-text: #f6f2ff;
+  --rideau-muted: #a6a0bf;
+  --rideau-amber: #ffb020;
+  --rideau-rose: #ff4d6d;
+  --rideau-tpl-frame: #165e58;
+  --rideau-tpl-navy: #04111a;
+  --rideau-tpl-mint: #43b59a;
+  --rideau-tpl-light: #0a0f14;
+  --rideau-tpl-light-text: #f0f9f7;
+  --rideau-tpl-light-muted: #9ab3b0;
+  --rideau-tpl-accent-text: #5ed6b9;
+  color-scheme: dark;
+}
+
+html {
+  background-color: var(--rideau-bg);
+  color: var(--rideau-text);
+  font-family: var(--font-sans);
+  scroll-padding-top: env(safe-area-inset-top, 0px);
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background-color: var(--rideau-bg);
+  color: var(--rideau-text);
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Subtle cinema grain texture for poster art */
+.poster-grain {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 0);
+  background-size: 16px 16px;
+}
+
+/* Hide scrollbars cleanly for horizontal carousels */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Subtle skeleton shimmer animation */
+@keyframes rideau-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.rideau-skeleton {
+  position: relative;
+  overflow: hidden;
+}
+
+.rideau-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(246, 242, 255, 0.055) 50%,
+    transparent 100%
+  );
+  animation: rideau-shimmer 1.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rideau-skeleton::after {
+    animation: none;
+    background: none;
+  }
+}
