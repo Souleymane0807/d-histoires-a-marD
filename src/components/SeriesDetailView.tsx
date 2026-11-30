@@ -1,7 +1,38 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Bookmark, Check, Lock, LockOpen, Play, Share2, Star } from 'lucide-react';
-import { countFreeEpisodes, formatFCFA, isEpisodeUnlocked, isSeriesUnlocked } from '../data/catalog';
-import { EpisodeProgress, RideauConfig, Series, UnlockMap } from '../types';
+import {
+  ArrowLeft,
+  Bookmark,
+  Check,
+  Download,
+  HardDriveDownload,
+  Loader2,
+  Lock,
+  LockOpen,
+  Play,
+  Share2,
+  Star,
+  Trash2,
+} from 'lucide-react';
+import {
+  countFreeEpisodes,
+  formatFCFA,
+  isEpisodeUnlocked,
+  isSeriesUnlocked,
+  parseVideoSource,
+} from '../data/catalog';
+import {
+  buildOfflineEpisodeKey,
+  formatBytes,
+  formatExpiryRemaining,
+  OfflineDownloadProgress,
+} from '../hooks/useOfflineEpisodes';
+import {
+  EpisodeProgress,
+  OfflineEpisodeRecord,
+  RideauConfig,
+  Series,
+  UnlockMap,
+} from '../types';
 import { PosterArt } from './PosterArt';
 
 interface SeriesDetailViewProps {
@@ -12,6 +43,12 @@ interface SeriesDetailViewProps {
   isFavorite: boolean;
   isAdmin?: boolean;
   userRating?: number;
+  seriesVideos?: string[];
+  cachedEpisodes: Record<string, OfflineEpisodeRecord>;
+  downloadingEpisodes: Record<string, OfflineDownloadProgress>;
+  onCacheEpisode: (series: Series, episodeNum: number) => Promise<{ ok: boolean; error?: string }>;
+  onCacheAllUnlocked: (series: Series) => Promise<{ downloaded: number; failed: number }>;
+  onRemoveCachedEpisode: (seriesId: string, episodeNum: number) => Promise<void>;
   onBack: () => void;
   onPlayEpisode: (seriesId: string, episodeNum: number) => void;
   onOpenPaywall: (seriesId: string) => void;
@@ -27,6 +64,12 @@ export const SeriesDetailView: React.FC<SeriesDetailViewProps> = ({
   isFavorite,
   isAdmin = false,
   userRating,
+  seriesVideos = [],
+  cachedEpisodes,
+  downloadingEpisodes,
+  onCacheEpisode,
+  onCacheAllUnlocked,
+  onRemoveCachedEpisode,
   onBack,
   onPlayEpisode,
   onOpenPaywall,
@@ -36,6 +79,8 @@ export const SeriesDetailView: React.FC<SeriesDetailViewProps> = ({
   const [shareFeedback, setShareFeedback] = useState<'shared' | 'copied' | null>(null);
   const [hoverRating, setHoverRating] = useState<number | null>(null);
   const [justRated, setJustRated] = useState(false);
+  const [offlineFeedback, setOfflineFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [isBatchDownloading, setIsBatchDownloading] = useState(false);
   const shareTimerRef = useRef<number | null>(null);
   const rateTimerRef = useRef<number | null>(null);
 
@@ -59,6 +104,55 @@ export const SeriesDetailView: React.FC<SeriesDetailViewProps> = ({
   const watchedSet = new Set(progress?.watched || []);
   const watchedCount = watchedSet.size;
   const activeRating = hoverRating ?? userRating ?? 0;
+
+  const unlockedEpisodes = Array.from({ length: series.eps }, (_, idx) => idx + 1).filter((ep) =>
+    isEpisodeUnlocked(series, ep, unlocks, isAdmin)
+  );
+  const now = Date.now();
+  const cachedUnlockedCount = unlockedEpisodes.filter((ep) => {
+    const rec = cachedEpisodes[buildOfflineEpisodeKey(series.id, ep)];
+    return Boolean(rec && rec.expiresAt > now);
+  }).length;
+  const downloadableRemaining = unlockedEpisodes.filter((ep) => {
+    const rec = cachedEpisodes[buildOfflineEpisodeKey(series.id, ep)];
+    if (rec && rec.expiresAt > now) return false;
+    return parseVideoSource(seriesVideos[ep - 1]).kind !== 'youtube';
+  }).length;
+
+  const handleDownloadSingle = async (ep: number) => {
+    setOfflineFeedback(null);
+    const res = await onCacheEpisode(series, ep);
+    if (!res.ok && res.error) {
+      setOfflineFeedback({ ok: false, text: res.error });
+    } else if (res.ok) {
+      setOfflineFeedback({
+        ok: true,
+        text: `Épisode ${ep} enregistré temporairement (7 jours) pour la lecture hors ligne.`,
+      });
+    }
+  };
+
+  const handleDownloadAll = async () => {
+    if (isBatchDownloading) return;
+    setIsBatchDownloading(true);
+    setOfflineFeedback(null);
+    try {
+      const res = await onCacheAllUnlocked(series);
+      if (res.downloaded > 0) {
+        setOfflineFeedback({
+          ok: true,
+          text: `${res.downloaded} épisode${res.downloaded > 1 ? 's' : ''} mis en cache hors ligne.`,
+        });
+      } else if (res.failed > 0) {
+        setOfflineFeedback({
+          ok: false,
+          text: 'Certains épisodes externes (YouTube) ne peuvent pas être enregistrés hors ligne.',
+        });
+      }
+    } finally {
+      setIsBatchDownloading(false);
+    }
+  };
 
   const showShareStatus = (status: 'shared' | 'copied') => {
     setShareFeedback(status);
@@ -335,6 +429,8 @@ export const SeriesDetailView: React.FC<SeriesDetailViewProps> = ({
                 const canPlay = isEpisodeUnlocked(series, ep, unlocks, isAdmin);
                 const isWatched = watchedSet.has(ep);
                 const isLast = progress?.lastEpisode === ep;
+                const offlineRecord = cachedEpisodes[buildOfflineEpisodeKey(series.id, ep)];
+                const isCachedOffline = Boolean(offlineRecord && offlineRecord.expiresAt > now);
 
                 return (
                   <button
@@ -347,7 +443,7 @@ export const SeriesDetailView: React.FC<SeriesDetailViewProps> = ({
                         onOpenPaywall(series.id);
                       }
                     }}
-                    aria-label={`Épisode ${ep}${canPlay ? '' : ' verrouillé'}${isWatched ? ', déjà vu' : ''}`}
+                    aria-label={`Épisode ${ep}${canPlay ? '' : ' verrouillé'}${isWatched ? ', déjà vu' : ''}${isCachedOffline ? ', disponible hors ligne' : ''}`}
                     className={`relative flex min-h-[48px] flex-col items-center justify-center rounded-xl border text-sm font-semibold tabular-nums transition-colors ${
                       isLast
                         ? 'border-[#ffb020] bg-[var(--rideau-surface-2)] text-[#ffb020]'
@@ -369,10 +465,144 @@ export const SeriesDetailView: React.FC<SeriesDetailViewProps> = ({
                         aria-hidden="true"
                       />
                     )}
+                    {canPlay && isCachedOffline && (
+                      <HardDriveDownload
+                        className="absolute bottom-1 right-1.5 h-3 w-3 text-[#ffb020]"
+                        aria-hidden="true"
+                      />
+                    )}
                   </button>
                 );
               })}
             </div>
+          </div>
+
+          {/* Temporary Offline Cache Controls for Unlocked Episodes */}
+          <div className="border-t border-[var(--rideau-border)] pt-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <h2 className="font-serif text-xl font-bold text-[var(--rideau-text)]">
+                  Lecture hors ligne (épisodes débloqués)
+                </h2>
+                <p className="text-xs text-[var(--rideau-muted)] tabular-nums">
+                  Enregistrement temporaire via Service Worker (7 jours) · {cachedUnlockedCount}/{unlockedEpisodes.length} en cache
+                </p>
+              </div>
+
+              {downloadableRemaining > 0 && (
+                <button
+                  type="button"
+                  disabled={isBatchDownloading}
+                  onClick={() => void handleDownloadAll()}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--rideau-surface-2)] px-4 py-2 text-xs font-semibold text-[var(--rideau-text)] transition-colors hover:bg-[var(--rideau-surface-3)] disabled:opacity-60 whitespace-nowrap shrink-0"
+                >
+                  {isBatchDownloading ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-[#ffb020]" aria-hidden="true" />
+                  ) : (
+                    <Download className="h-4 w-4 text-[#ffb020]" aria-hidden="true" />
+                  )}
+                  <span>
+                    {isBatchDownloading
+                      ? 'Téléchargement...'
+                      : `Tout télécharger (${downloadableRemaining})`}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            {offlineFeedback && (
+              <p
+                role="status"
+                aria-live="polite"
+                className={`text-xs font-medium ${
+                  offlineFeedback.ok ? 'text-[#5be3a0]' : 'text-[#ff4d6d]'
+                }`}
+              >
+                {offlineFeedback.text}
+              </p>
+            )}
+
+            {unlockedEpisodes.length === 0 ? (
+              <p className="text-xs text-[var(--rideau-muted)]">
+                Débloquez cette série pour enregistrer ses épisodes et les regarder sans connexion.
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--rideau-border)] rounded-2xl border border-[var(--rideau-border)] bg-[var(--rideau-surface)]">
+                {unlockedEpisodes.map((ep) => {
+                  const key = buildOfflineEpisodeKey(series.id, ep);
+                  const cachedRec = cachedEpisodes[key];
+                  const isCached = Boolean(cachedRec && cachedRec.expiresAt > now);
+                  const dlProgress = downloadingEpisodes[key];
+                  const epTitle = series.episodeTitles?.[ep - 1] || `Épisode ${ep}`;
+                  const parsed = parseVideoSource(seriesVideos[ep - 1]);
+                  const isYoutube = parsed.kind === 'youtube';
+
+                  return (
+                    <div
+                      key={ep}
+                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <p className="truncate text-sm font-semibold text-[var(--rideau-text)]">
+                          Épisode {ep} · {epTitle}
+                        </p>
+                        <p className="text-xs text-[var(--rideau-muted)] tabular-nums">
+                          {dlProgress ? (
+                            <span className="text-[#ffb020]">
+                              Mise en cache : {dlProgress.percent}%
+                              {dlProgress.total > 0 ? ` (${formatBytes(dlProgress.loaded)} / ${formatBytes(dlProgress.total)})` : ''}
+                            </span>
+                          ) : isCached && cachedRec ? (
+                            <span className="text-[#5be3a0]">
+                              Disponible hors ligne · {cachedRec.kind === 'video' ? formatBytes(cachedRec.sizeBytes) : 'Aperçu texte'} · {formatExpiryRemaining(cachedRec.expiresAt)}
+                            </span>
+                          ) : isYoutube ? (
+                            <span>Flux YouTube externe (lecture en ligne uniquement)</span>
+                          ) : parsed.kind === 'video' ? (
+                            <span>Prêt à télécharger hors ligne</span>
+                          ) : (
+                            <span>Aperçu scénario disponible pour le mode hors ligne</span>
+                          )}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {dlProgress ? (
+                          <span className="inline-flex min-h-[44px] items-center gap-2 px-3 text-xs font-semibold text-[#ffb020] tabular-nums">
+                            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                            <span>{dlProgress.percent}%</span>
+                          </span>
+                        ) : isCached ? (
+                          <button
+                            type="button"
+                            onClick={() => void onRemoveCachedEpisode(series.id, ep)}
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--rideau-border)] px-3.5 py-2 text-xs font-medium text-[var(--rideau-muted)] transition-colors hover:text-[#ff4d6d] hover:bg-[var(--rideau-surface-2)] whitespace-nowrap"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Supprimer</span>
+                          </button>
+                        ) : !isYoutube ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadSingle(ep)}
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[var(--rideau-surface-2)] px-4 py-2 text-xs font-semibold text-[var(--rideau-text)] transition-colors hover:bg-[var(--rideau-surface-3)] whitespace-nowrap"
+                          >
+                            <Download className="h-3.5 w-3.5 text-[#ffb020]" aria-hidden="true" />
+                            <span>Télécharger</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {unlockedEpisodes.length < series.eps && (
+              <p className="text-xs text-[var(--rideau-muted)]">
+                Les épisodes verrouillés seront téléchargeables dès que vous aurez débloqué la série.
+              </p>
+            )}
           </div>
         </div>
       </div>

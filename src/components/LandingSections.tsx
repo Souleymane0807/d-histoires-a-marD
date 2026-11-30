@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, ChevronDown, Crown, KeyRound, Smartphone } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Crown, Handshake, KeyRound, Smartphone } from 'lucide-react';
 import { formatFCFA } from '../data/catalog';
 import { PushAlertRecord, PushPreferences } from '../hooks/usePushNotifications';
 import { RideauConfig } from '../types';
@@ -19,6 +19,7 @@ interface LandingSectionsProps {
   onOpenAlert: (alert: PushAlertRecord) => void;
   onClearPushHistory: () => void;
   onOpenPaywall: () => void;
+  onOpenAffiliatePortal?: (tab?: 'join' | 'dashboard') => void;
 }
 
 const MECHANISMS = [
@@ -92,6 +93,7 @@ export const LandingSections: React.FC<LandingSectionsProps> = ({
   onOpenAlert,
   onClearPushHistory,
   onOpenPaywall,
+  onOpenAffiliatePortal,
 }) => {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [contactInput, setContactInput] = useState('');
@@ -259,6 +261,46 @@ export const LandingSections: React.FC<LandingSectionsProps> = ({
             ))}
           </div>
         </div>
+
+        {/* Creator Affiliate Program Banner */}
+        {onOpenAffiliatePortal && (
+          <div className="rounded-2xl border border-[var(--rideau-border)] bg-[var(--rideau-surface)] p-6 sm:p-7">
+            <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+              <div className="max-w-2xl space-y-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#ffb020]">
+                  <Handshake className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Programme d’affiliation créateurs</span>
+                </div>
+                <h3 className="font-serif text-2xl font-bold text-[var(--rideau-text)] text-balance">
+                  Partagez nos séries et percevez{' '}
+                  <span className="font-mono text-[#ffb020] tabular-nums">
+                    {config.defaultAffiliateRate || 20}%
+                  </span>{' '}
+                  d’intérêt sur chaque déblocage
+                </h3>
+                <p className="text-sm leading-relaxed text-[var(--rideau-muted)]">
+                  Obtenez un lien personnel, suivez vos conversions et encaissez vos commissions par Mobile Money dès qu’un spectateur utilise votre code parrain.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onOpenAffiliatePortal('join')}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#ffb020] px-5 py-2.5 text-sm font-bold text-[#2a1a00] transition-colors hover:bg-[#ffc048]"
+                >
+                  <span>Devenir créateur affilié</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenAffiliatePortal('dashboard')}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-[var(--rideau-border)] bg-[var(--rideau-bg)] px-5 py-2.5 text-sm font-semibold text-[var(--rideau-text)] transition-colors hover:bg-[var(--rideau-surface-2)]"
+                >
+                  <span>Suivre mes gains</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* 3. FAQ + Interactive Episode Alert Capture */}

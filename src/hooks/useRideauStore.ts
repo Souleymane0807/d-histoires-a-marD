@@ -1,12 +1,37 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_CONFIG, DEFAULT_SERIES, DEFAULT_VIDEOS } from '../data/catalog';
-import { RideauConfig, Series, UnlockMap, VideosMap, WatchProgressMap } from '../types';
+import {
+  AffiliateApplication,
+  AffiliateCreator,
+  AffiliateSaleRecord,
+  PublicAffiliateSummary,
+  RideauConfig,
+  Series,
+  UnlockMap,
+  VideosMap,
+  WatchProgressMap,
+} from '../types';
 
 const STORAGE_UNLOCKS = 'rideau';
 const STORAGE_PASS_EXPIRY = 'rideau_pass_expiry';
 const STORAGE_PROGRESS = 'rideau_progress';
 const STORAGE_FAVORITES = 'rideau_favorites';
 const STORAGE_USER_RATINGS = 'rideau_user_ratings';
+const STORAGE_AFFILIATE_REF = 'rideau_affiliate_ref';
+const STORAGE_CATALOG_CACHE = 'rideau_catalog_cache';
+
+interface CachedCatalogSnapshot {
+  config?: Partial<RideauConfig>;
+  seriesList?: Series[];
+  videos?: VideosMap;
+}
+
+export interface StoredReferral {
+  code: string;
+  name: string;
+  commissionRate: number;
+  savedAt: number;
+}
 
 function readJSON<T>(key: string, fallback: T): T {
   try {
@@ -27,10 +52,31 @@ function writeJSON(key: string, value: unknown) {
 }
 
 export function useRideauStore(adminToken: string | null, onUnauthorized?: () => void) {
-  const [config, setConfig] = useState<RideauConfig>(DEFAULT_CONFIG);
-  const [seriesList, setSeriesList] = useState<Series[]>(DEFAULT_SERIES);
-  const [videos, setVideos] = useState<VideosMap>(DEFAULT_VIDEOS);
+  const initialCatalog = readJSON<CachedCatalogSnapshot | null>(STORAGE_CATALOG_CACHE, null);
+  const [config, setConfig] = useState<RideauConfig>(() =>
+    initialCatalog?.config
+      ? { ...DEFAULT_CONFIG, ...initialCatalog.config, codes: {} }
+      : DEFAULT_CONFIG
+  );
+  const [seriesList, setSeriesList] = useState<Series[]>(() =>
+    Array.isArray(initialCatalog?.seriesList) ? initialCatalog.seriesList : DEFAULT_SERIES
+  );
+  const [videos, setVideos] = useState<VideosMap>(() =>
+    initialCatalog?.videos ? initialCatalog.videos : DEFAULT_VIDEOS
+  );
   const [leads, setLeads] = useState<string[]>([]);
+  const [affiliates, setAffiliates] = useState<AffiliateCreator[]>([]);
+  const [affiliateSales, setAffiliateSales] = useState<AffiliateSaleRecord[]>([]);
+  const [affiliateApplications, setAffiliateApplications] = useState<AffiliateApplication[]>([]);
+  const [activeReferral, setActiveReferral] = useState<StoredReferral | null>(() => {
+    const saved = readJSON<StoredReferral | null>(STORAGE_AFFILIATE_REF, null);
+    if (!saved) return null;
+    if (Date.now() - saved.savedAt > 30 * 24 * 60 * 60 * 1000) {
+      localStorage.removeItem(STORAGE_AFFILIATE_REF);
+      return null;
+    }
+    return saved;
+  });
 
   const [unlocks, setUnlocks] = useState<UnlockMap>(() => {
     const saved = readJSON<UnlockMap>(STORAGE_UNLOCKS, {});
@@ -95,8 +141,13 @@ export function useRideauStore(adminToken: string | null, onUnauthorized?: () =>
         if (data.videos) {
           setVideos(data.videos);
         }
+        writeJSON(STORAGE_CATALOG_CACHE, {
+          config: data.config,
+          seriesList: Array.isArray(data.seriesList) ? data.seriesList : undefined,
+          videos: data.videos,
+        });
       } catch {
-        // Offline / PWA cache fallback keeps DEFAULT_SERIES
+        // Offline / PWA cache fallback keeps local cached catalog
       }
     };
     void loadPublicCatalog();
@@ -105,11 +156,41 @@ export function useRideauStore(adminToken: string | null, onUnauthorized?: () =>
     };
   }, []);
 
-  // Load privileged admin state (codes + leads) when authenticated; strip immediately when locked
+  // Capture & verify ?ref=CREATOR_CODE referral query param on load
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const refParam = (params.get('ref') || '').trim().toUpperCase();
+    if (!refParam) return;
+    let active = true;
+    void fetch(`/api/public/affiliate-check?code=${encodeURIComponent(refParam)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: PublicAffiliateSummary | null) => {
+        if (!active || !data?.valid) return;
+        const next: StoredReferral = {
+          code: data.code,
+          name: data.name,
+          commissionRate: data.commissionRate,
+          savedAt: Date.now(),
+        };
+        setActiveReferral(next);
+        writeJSON(STORAGE_AFFILIATE_REF, next);
+      })
+      .catch(() => {
+        // Ignore transient offline error
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Load privileged admin state (codes + leads + affiliates) when authenticated; strip immediately when locked
   useEffect(() => {
     if (!adminToken) {
-      setConfig((prev) => ({ ...prev, codes: {} }));
+      setConfig((prev) => ({ ...prev, codes: {}, codeAffiliates: {} }));
       setLeads([]);
+      setAffiliates([]);
+      setAffiliateSales([]);
+      setAffiliateApplications([]);
       return;
     }
 
@@ -129,12 +210,20 @@ export function useRideauStore(adminToken: string | null, onUnauthorized?: () =>
           seriesList?: Series[];
           videos?: VideosMap;
           leads?: string[];
+          affiliates?: AffiliateCreator[];
+          affiliateSales?: AffiliateSaleRecord[];
+          affiliateApplications?: AffiliateApplication[];
         };
         if (!active) return;
         if (data.config) setConfig(data.config);
         if (Array.isArray(data.seriesList)) setSeriesList(data.seriesList);
         if (data.videos) setVideos(data.videos);
         if (Array.isArray(data.leads)) setLeads(data.leads);
+        if (Array.isArray(data.affiliates)) setAffiliates(data.affiliates);
+        if (Array.isArray(data.affiliateSales)) setAffiliateSales(data.affiliateSales);
+        if (Array.isArray(data.affiliateApplications)) {
+          setAffiliateApplications(data.affiliateApplications);
+        }
       } catch {
         // Ignore transient network errors
       }
@@ -166,13 +255,55 @@ export function useRideauStore(adminToken: string | null, onUnauthorized?: () =>
     }
   }, []);
 
+  const applyReferralCode = useCallback(
+    async (rawCode: string): Promise<{ ok: boolean; referral?: StoredReferral; message: string }> => {
+      const cleaned = rawCode.trim().toUpperCase();
+      if (!cleaned) {
+        localStorage.removeItem(STORAGE_AFFILIATE_REF);
+        setActiveReferral(null);
+        return { ok: true, message: 'Code parrain retiré.' };
+      }
+      try {
+        const res = await fetch(
+          `/api/public/affiliate-check?code=${encodeURIComponent(cleaned)}`
+        );
+        const data = (await res.json()) as PublicAffiliateSummary;
+        if (!res.ok || !data.valid) {
+          return { ok: false, message: 'Code créateur introuvable ou inactif.' };
+        }
+        const next: StoredReferral = {
+          code: data.code,
+          name: data.name,
+          commissionRate: data.commissionRate,
+          savedAt: Date.now(),
+        };
+        setActiveReferral(next);
+        writeJSON(STORAGE_AFFILIATE_REF, next);
+        return {
+          ok: true,
+          referral: next,
+          message: `Parrainage activé : ${data.name} (${data.code})`,
+        };
+      } catch {
+        return { ok: false, message: 'Vérification impossible pour le moment.' };
+      }
+    },
+    []
+  );
+
   const redeemCode = useCallback(
-    async (rawCode: string): Promise<{ ok: boolean; target?: string; message: string }> => {
+    async (
+      rawCode: string,
+      refCodeOverride?: string
+    ): Promise<{ ok: boolean; target?: string; message: string }> => {
       try {
         const res = await fetch('/api/public/redeem', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: rawCode }),
+          body: JSON.stringify({
+            code: rawCode,
+            refCode: refCodeOverride ?? activeReferral?.code ?? undefined,
+          }),
         });
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
@@ -208,7 +339,7 @@ export function useRideauStore(adminToken: string | null, onUnauthorized?: () =>
         };
       }
     },
-    [unlocks]
+    [activeReferral?.code, unlocks]
   );
 
   const markEpisodeWatched = useCallback((seriesId: string, episodeNum: number) => {
@@ -583,6 +714,281 @@ export function useRideauStore(adminToken: string | null, onUnauthorized?: () =>
     [adminToken, onUnauthorized]
   );
 
+  const createAffiliate = useCallback(
+    async (payload: {
+      name: string;
+      contact: string;
+      code: string;
+      commissionRate: number;
+      active?: boolean;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      if (!adminToken) return { ok: false, error: 'Authentification requise.' };
+      try {
+        const res = await fetch('/api/admin/affiliates', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify(payload),
+        });
+        if (res.status === 401) {
+          onUnauthorized?.();
+          return { ok: false, error: 'Session expirée.' };
+        }
+        const data = (await res.json().catch(() => ({}))) as {
+          affiliates?: AffiliateCreator[];
+          error?: string;
+        };
+        if (!res.ok) return { ok: false, error: data.error || 'Création impossible.' };
+        if (Array.isArray(data.affiliates)) setAffiliates(data.affiliates);
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Erreur réseau.' };
+      }
+    },
+    [adminToken, onUnauthorized]
+  );
+
+  const updateAffiliate = useCallback(
+    async (
+      id: string,
+      payload: Partial<Pick<AffiliateCreator, 'name' | 'contact' | 'code' | 'commissionRate' | 'active'>>
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!adminToken) return { ok: false, error: 'Authentification requise.' };
+      try {
+        const res = await fetch(`/api/admin/affiliates/${encodeURIComponent(id)}`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify(payload),
+        });
+        if (res.status === 401) {
+          onUnauthorized?.();
+          return { ok: false, error: 'Session expirée.' };
+        }
+        const data = (await res.json().catch(() => ({}))) as {
+          affiliates?: AffiliateCreator[];
+          error?: string;
+        };
+        if (!res.ok) return { ok: false, error: data.error || 'Mise à jour impossible.' };
+        if (Array.isArray(data.affiliates)) setAffiliates(data.affiliates);
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Erreur réseau.' };
+      }
+    },
+    [adminToken, onUnauthorized]
+  );
+
+  const deleteAffiliate = useCallback(
+    (id: string) => {
+      if (!adminToken) return;
+      setAffiliates((prev) => prev.filter((a) => a.id !== id));
+      void fetch(`/api/admin/affiliates/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }).then(async (res) => {
+        if (res.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        if (res.ok) {
+          const data = (await res.json()) as {
+            affiliates?: AffiliateCreator[];
+            config?: RideauConfig;
+          };
+          if (Array.isArray(data.affiliates)) setAffiliates(data.affiliates);
+          if (data.config) setConfig(data.config);
+        }
+      });
+    },
+    [adminToken, onUnauthorized]
+  );
+
+  const recordAffiliateSale = useCallback(
+    async (payload: {
+      creatorId: string;
+      plan: 'series' | 'all';
+      seriesId?: string;
+      grossAmount?: number;
+      status?: 'pending' | 'paid';
+    }): Promise<{ ok: boolean; error?: string }> => {
+      if (!adminToken) return { ok: false, error: 'Authentification requise.' };
+      try {
+        const res = await fetch('/api/admin/affiliate-sales', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminToken}`,
+          },
+          body: JSON.stringify(payload),
+        });
+        if (res.status === 401) {
+          onUnauthorized?.();
+          return { ok: false, error: 'Session expirée.' };
+        }
+        const data = (await res.json().catch(() => ({}))) as {
+          affiliateSales?: AffiliateSaleRecord[];
+          error?: string;
+        };
+        if (!res.ok) return { ok: false, error: data.error || 'Enregistrement impossible.' };
+        if (Array.isArray(data.affiliateSales)) setAffiliateSales(data.affiliateSales);
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Erreur réseau.' };
+      }
+    },
+    [adminToken, onUnauthorized]
+  );
+
+  const toggleAffiliateSaleStatus = useCallback(
+    (saleId: string, nextStatus: 'pending' | 'paid') => {
+      if (!adminToken) return;
+      setAffiliateSales((prev) =>
+        prev.map((s) =>
+          s.id === saleId
+            ? { ...s, status: nextStatus, paidAt: nextStatus === 'paid' ? Date.now() : undefined }
+            : s
+        )
+      );
+      void fetch(`/api/admin/affiliate-sales/${encodeURIComponent(saleId)}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ status: nextStatus }),
+      }).then(async (res) => {
+        if (res.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        if (res.ok) {
+          const data = (await res.json()) as { affiliateSales?: AffiliateSaleRecord[] };
+          if (Array.isArray(data.affiliateSales)) setAffiliateSales(data.affiliateSales);
+        }
+      });
+    },
+    [adminToken, onUnauthorized]
+  );
+
+  const deleteAffiliateSale = useCallback(
+    (saleId: string) => {
+      if (!adminToken) return;
+      setAffiliateSales((prev) => prev.filter((s) => s.id !== saleId));
+      void fetch(`/api/admin/affiliate-sales/${encodeURIComponent(saleId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }).then(async (res) => {
+        if (res.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        if (res.ok) {
+          const data = (await res.json()) as { affiliateSales?: AffiliateSaleRecord[] };
+          if (Array.isArray(data.affiliateSales)) setAffiliateSales(data.affiliateSales);
+        }
+      });
+    },
+    [adminToken, onUnauthorized]
+  );
+
+  const payoutAffiliate = useCallback(
+    (creatorId: string) => {
+      if (!adminToken) return;
+      const now = Date.now();
+      setAffiliateSales((prev) =>
+        prev.map((s) =>
+          s.creatorId === creatorId && s.status === 'pending'
+            ? { ...s, status: 'paid', paidAt: now }
+            : s
+        )
+      );
+      void fetch(`/api/admin/affiliates/${encodeURIComponent(creatorId)}/payout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }).then(async (res) => {
+        if (res.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        if (res.ok) {
+          const data = (await res.json()) as { affiliateSales?: AffiliateSaleRecord[] };
+          if (Array.isArray(data.affiliateSales)) setAffiliateSales(data.affiliateSales);
+        }
+      });
+    },
+    [adminToken, onUnauthorized]
+  );
+
+  const approveAffiliateApplication = useCallback(
+    async (
+      appId: string,
+      commissionRate?: number
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!adminToken) return { ok: false, error: 'Authentification requise.' };
+      try {
+        const res = await fetch(
+          `/api/admin/affiliate-applications/${encodeURIComponent(appId)}/approve`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${adminToken}`,
+            },
+            body: JSON.stringify({ commissionRate }),
+          }
+        );
+        if (res.status === 401) {
+          onUnauthorized?.();
+          return { ok: false, error: 'Session expirée.' };
+        }
+        const data = (await res.json().catch(() => ({}))) as {
+          affiliates?: AffiliateCreator[];
+          affiliateApplications?: AffiliateApplication[];
+          error?: string;
+        };
+        if (!res.ok) return { ok: false, error: data.error || 'Approbation impossible.' };
+        if (Array.isArray(data.affiliates)) setAffiliates(data.affiliates);
+        if (Array.isArray(data.affiliateApplications)) {
+          setAffiliateApplications(data.affiliateApplications);
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Erreur réseau.' };
+      }
+    },
+    [adminToken, onUnauthorized]
+  );
+
+  const dismissAffiliateApplication = useCallback(
+    (appId: string) => {
+      if (!adminToken) return;
+      setAffiliateApplications((prev) => prev.filter((a) => a.id !== appId));
+      void fetch(`/api/admin/affiliate-applications/${encodeURIComponent(appId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }).then(async (res) => {
+        if (res.status === 401) {
+          onUnauthorized?.();
+          return;
+        }
+        if (res.ok) {
+          const data = (await res.json()) as {
+            affiliateApplications?: AffiliateApplication[];
+          };
+          if (Array.isArray(data.affiliateApplications)) {
+            setAffiliateApplications(data.affiliateApplications);
+          }
+        }
+      });
+    },
+    [adminToken, onUnauthorized]
+  );
+
   const resetAllData = useCallback(() => {
     localStorage.removeItem(STORAGE_UNLOCKS);
     localStorage.removeItem(STORAGE_PASS_EXPIRY);
@@ -609,11 +1015,19 @@ export function useRideauStore(adminToken: string | null, onUnauthorized?: () =>
           seriesList?: Series[];
           videos?: VideosMap;
           leads?: string[];
+          affiliates?: AffiliateCreator[];
+          affiliateSales?: AffiliateSaleRecord[];
+          affiliateApplications?: AffiliateApplication[];
         };
         if (data.config) setConfig(data.config);
         if (Array.isArray(data.seriesList)) setSeriesList(data.seriesList);
         if (data.videos) setVideos(data.videos);
         if (Array.isArray(data.leads)) setLeads(data.leads);
+        if (Array.isArray(data.affiliates)) setAffiliates(data.affiliates);
+        if (Array.isArray(data.affiliateSales)) setAffiliateSales(data.affiliateSales);
+        if (Array.isArray(data.affiliateApplications)) {
+          setAffiliateApplications(data.affiliateApplications);
+        }
       }
     });
   }, [adminToken, onUnauthorized]);
@@ -630,6 +1044,10 @@ export function useRideauStore(adminToken: string | null, onUnauthorized?: () =>
     seriesList,
     videos,
     leads,
+    affiliates,
+    affiliateSales,
+    affiliateApplications,
+    activeReferral,
     unlocks,
     passExpiry,
     progress,
@@ -637,6 +1055,7 @@ export function useRideauStore(adminToken: string | null, onUnauthorized?: () =>
     userRatings,
     activeSeriesId,
     navigateToSeries,
+    applyReferralCode,
     redeemCode,
     markEpisodeWatched,
     toggleFavorite,
@@ -650,6 +1069,15 @@ export function useRideauStore(adminToken: string | null, onUnauthorized?: () =>
     updateEpisodeTitle,
     updateEpisodeRestriction,
     deleteLead,
+    createAffiliate,
+    updateAffiliate,
+    deleteAffiliate,
+    recordAffiliateSale,
+    toggleAffiliateSaleStatus,
+    deleteAffiliateSale,
+    payoutAffiliate,
+    approveAffiliateApplication,
+    dismissAffiliateApplication,
     resetAllData,
     clearUnlocksOnly,
   };

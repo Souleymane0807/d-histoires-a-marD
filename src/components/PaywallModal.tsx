@@ -1,13 +1,30 @@
 import React, { useState } from 'react';
-import { Check, Copy, ExternalLink, KeyRound, LockOpen, Smartphone, X } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  Handshake,
+  KeyRound,
+  LockOpen,
+  Smartphone,
+  X,
+} from 'lucide-react';
 import { formatFCFA } from '../data/catalog';
+import { StoredReferral } from '../hooks/useRideauStore';
 import { PaymentMethod, RideauConfig, Series } from '../types';
 
 interface PaywallModalProps {
   series: Series | null; // null means global 30-day pass or code redemption
   config: RideauConfig;
+  activeReferral: StoredReferral | null;
+  onApplyReferralCode: (
+    code: string
+  ) => Promise<{ ok: boolean; referral?: StoredReferral; message: string }>;
   onClose: () => void;
-  onRedeemCode: (code: string) => Promise<{ ok: boolean; target?: string; message: string }>;
+  onRedeemCode: (
+    code: string,
+    refCodeOverride?: string
+  ) => Promise<{ ok: boolean; target?: string; message: string }>;
   onUnlockedSuccess: (targetSeriesId?: string) => void;
 }
 
@@ -16,6 +33,8 @@ const PAYMENT_METHODS: PaymentMethod[] = ['Orange Money', 'MTN MoMo', 'Wave'];
 export const PaywallModal: React.FC<PaywallModalProps> = ({
   series,
   config,
+  activeReferral,
+  onApplyReferralCode,
   onClose,
   onRedeemCode,
   onUnlockedSuccess,
@@ -23,6 +42,13 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
   const [selectedPlan, setSelectedPlan] = useState<'series' | 'all'>(series ? 'series' : 'all');
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethod | null>(null);
   const [codeInput, setCodeInput] = useState('');
+  const [refInput, setRefInput] = useState(activeReferral?.code || '');
+  const [refStatus, setRefStatus] = useState<{ ok: boolean; text: string } | null>(
+    activeReferral
+      ? { ok: true, text: `Parrainage actif : ${activeReferral.name} (${activeReferral.code})` }
+      : null
+  );
+  const [isCheckingRef, setIsCheckingRef] = useState(false);
   const [isChecking, setIsChecking] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -33,8 +59,11 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
       ? `« ${series.t} » (${formatFCFA(amount)})`
       : `Pass Toutes les séries 30 jours (${formatFCFA(amount)})`;
 
+  const effectiveRefCode = activeReferral?.code || refInput.trim().toUpperCase();
+
   const buildWhatsAppMessage = (method: PaymentMethod) => {
-    return `Bonjour, je veux débloquer ${planLabel} avec ${method}.`;
+    const refPart = effectiveRefCode ? ` [Parrain : ${effectiveRefCode}]` : '';
+    return `Bonjour, je veux débloquer ${planLabel} avec ${method}.${refPart}`;
   };
 
   const buildWhatsAppHref = (method: PaymentMethod) => {
@@ -53,12 +82,23 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
     }
   };
 
+  const handleValidateReferral = async () => {
+    if (isCheckingRef) return;
+    setIsCheckingRef(true);
+    try {
+      const res = await onApplyReferralCode(refInput);
+      setRefStatus({ ok: res.ok, text: res.message });
+    } finally {
+      setIsCheckingRef(false);
+    }
+  };
+
   const handleSubmitCode = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!codeInput.trim() || isChecking) return;
     setIsChecking(true);
     try {
-      const res = await onRedeemCode(codeInput);
+      const res = await onRedeemCode(codeInput, effectiveRefCode || undefined);
       setFeedback({ ok: res.ok, text: res.message });
       if (res.ok) {
         window.setTimeout(() => {
@@ -126,6 +166,40 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
           </div>
         )}
 
+        {/* Optional Creator Affiliate Referral Code */}
+        <div className="mt-4 rounded-xl border border-[var(--rideau-border)] bg-[var(--rideau-bg)] p-3.5 space-y-2">
+          <label
+            htmlFor="rideau-ref-code"
+            className="flex items-center gap-1.5 text-xs font-semibold text-[var(--rideau-muted)]"
+          >
+            <Handshake className="h-3.5 w-3.5 text-[#ffb020]" aria-hidden="true" />
+            <span>Code créateur / parrain (optionnel)</span>
+          </label>
+          <div className="flex gap-2">
+            <input
+              id="rideau-ref-code"
+              type="text"
+              value={refInput}
+              onChange={(e) => setRefInput(e.target.value.toUpperCase())}
+              placeholder="Ex : AYA-20"
+              className="min-h-[38px] min-w-0 flex-1 rounded-lg border border-[var(--rideau-border)] bg-[var(--rideau-surface)] px-3 font-mono text-xs uppercase text-[var(--rideau-text)] placeholder:text-[var(--rideau-muted)]/50 focus:border-[#ffb020] focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => void handleValidateReferral()}
+              disabled={isCheckingRef}
+              className="min-h-[38px] rounded-full bg-[var(--rideau-surface-2)] px-3.5 py-1.5 text-xs font-semibold text-[var(--rideau-text)] hover:bg-[var(--rideau-surface-3)] whitespace-nowrap"
+            >
+              {isCheckingRef ? '...' : 'Appliquer'}
+            </button>
+          </div>
+          {refStatus && (
+            <p className={`text-[11px] font-medium ${refStatus.ok ? 'text-[#5be3a0]' : 'text-[#ff4d6d]'}`}>
+              {refStatus.text}
+            </p>
+          )}
+        </div>
+
         {/* Mobile Money payment options */}
         <div className="mt-5 space-y-2">
           <p className="text-xs font-semibold text-[var(--rideau-muted)]">
@@ -161,7 +235,7 @@ export const PaywallModal: React.FC<PaywallModalProps> = ({
           </div>
         </div>
 
-        {/* Direct WhatsApp action link (avoids window.open popup blocking) */}
+        {/* Direct WhatsApp action link */}
         {selectedMethod && (
           <div className="mt-4 space-y-2.5 rounded-xl border border-[rgba(255,176,32,0.3)] bg-[var(--rideau-bg)] p-4">
             <p className="text-xs leading-relaxed text-[var(--rideau-text)]">

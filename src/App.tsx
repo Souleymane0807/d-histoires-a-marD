@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpDown, Bookmark, CheckCircle2, ChevronDown, Crown, KeyRound, LockOpen, Moon, Play, Search, Settings, Smartphone, X } from 'lucide-react';
+import { ArrowUpDown, Bookmark, CheckCircle2, ChevronDown, Crown, Handshake, KeyRound, LockOpen, Moon, Play, Search, Settings, Smartphone, X } from 'lucide-react';
 import {
   countFreeEpisodes,
   formatFCFA,
@@ -7,13 +7,16 @@ import {
   isSeriesUnlocked,
 } from './data/catalog';
 import { useAdminAuth } from './hooks/useAdminAuth';
+import { buildOfflineEpisodeKey, useOfflineEpisodes } from './hooks/useOfflineEpisodes';
 import { PushAlertRecord, usePushNotifications } from './hooks/usePushNotifications';
 import { useRideauStore } from './hooks/useRideauStore';
 import { useThemeMode } from './hooks/useThemeMode';
 import { AppSection, Series } from './types';
 import { AdminAuthGate } from './components/AdminAuthGate';
+import { AffiliatePortalModal } from './components/AffiliatePortalModal';
 import { MobileTabBar } from './components/MobileTabBar';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { OfflineLibraryCard } from './components/OfflineLibraryCard';
 import { PaywallModal } from './components/PaywallModal';
 import { PlayerOverlay } from './components/PlayerOverlay';
 import { PosterArt } from './components/PosterArt';
@@ -38,6 +41,10 @@ export default function App() {
     seriesList,
     videos,
     leads,
+    affiliates,
+    affiliateSales,
+    affiliateApplications,
+    activeReferral,
     unlocks,
     passExpiry,
     progress,
@@ -45,6 +52,7 @@ export default function App() {
     userRatings,
     activeSeriesId,
     navigateToSeries,
+    applyReferralCode,
     redeemCode,
     markEpisodeWatched,
     toggleFavorite,
@@ -58,6 +66,15 @@ export default function App() {
     updateEpisodeTitle,
     updateEpisodeRestriction,
     deleteLead,
+    createAffiliate,
+    updateAffiliate,
+    deleteAffiliate,
+    recordAffiliateSale,
+    toggleAffiliateSaleStatus,
+    deleteAffiliateSale,
+    payoutAffiliate,
+    approveAffiliateApplication,
+    dismissAffiliateApplication,
     resetAllData,
     clearUnlocksOnly,
   } = useRideauStore(adminAuth.token, adminAuth.invalidateSession);
@@ -135,12 +152,31 @@ export default function App() {
     episodeNum?: number;
   }>({ open: false });
 
+  // Creator affiliate portal modal state
+  const [affiliatePortal, setAffiliatePortal] = useState<{
+    open: boolean;
+    tab: 'join' | 'dashboard';
+  }>({ open: false, tab: 'join' });
+
   const isAdmin = adminAuth.isAuthenticated;
   const hasAllAccess = Boolean(unlocks['*']);
   const effectiveUnlocks = useMemo(
     () => (isAdmin ? { ...unlocks, '*': true } : unlocks),
     [isAdmin, unlocks]
   );
+
+  const {
+    cachedEpisodes,
+    offlineList,
+    downloading: downloadingEpisodes,
+    totalCachedBytes,
+    storageEstimate,
+    cacheEpisode,
+    cacheAllUnlockedForSeries,
+    removeCachedEpisode,
+    clearAllOfflineEpisodes,
+  } = useOfflineEpisodes(seriesList, videos, effectiveUnlocks, passExpiry, isAdmin);
+
   const categories = useMemo(
     () => ['Tout', ...Array.from(new Set(seriesList.map((s) => s.cat)))],
     [seriesList]
@@ -352,7 +388,7 @@ export default function App() {
 
   return (
     <div className="min-h-dvh bg-[var(--rideau-bg)] text-[var(--rideau-text)] pb-24 md:pb-12 transition-colors duration-200">
-      <OfflineIndicator />
+      <OfflineIndicator offlineCount={offlineList.length} />
       <PushToastBanner
         toast={pushToast}
         onOpenAlert={handleOpenAlert}
@@ -381,6 +417,12 @@ export default function App() {
             isFavorite={favorites.includes(activeSeries.id)}
             isAdmin={isAdmin}
             userRating={userRatings[activeSeries.id]}
+            seriesVideos={videos[activeSeries.id] || []}
+            cachedEpisodes={cachedEpisodes}
+            downloadingEpisodes={downloadingEpisodes}
+            onCacheEpisode={(targetSeries, ep) => cacheEpisode(targetSeries, ep)}
+            onCacheAllUnlocked={(targetSeries) => cacheAllUnlockedForSeries(targetSeries)}
+            onRemoveCachedEpisode={removeCachedEpisode}
             onBack={handleGoHome}
             onPlayEpisode={handlePlayEpisode}
             onOpenPaywall={(id) => setPaywallSeriesId(id)}
@@ -443,6 +485,21 @@ export default function App() {
                 ))}
               </div>
             )}
+
+            <div className="rounded-2xl border border-[var(--rideau-border)] bg-[var(--rideau-surface)] p-6">
+              <OfflineLibraryCard
+                offlineList={offlineList}
+                totalCachedBytes={totalCachedBytes}
+                storageEstimate={storageEstimate}
+                onPlayEpisode={handlePlayEpisode}
+                onRemoveEpisode={(seriesId, episodeNum) => {
+                  void removeCachedEpisode(seriesId, episodeNum);
+                }}
+                onClearAll={() => {
+                  void clearAllOfflineEpisodes();
+                }}
+              />
+            </div>
           </section>
         ) : activeSection === 'pass' ? (
           /* Pass 30 jours & Code Section */
@@ -594,6 +651,34 @@ export default function App() {
               <PWAInstallButton label="Installer sur cet appareil" />
             </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--rideau-border)] bg-[var(--rideau-surface)] p-6">
+              <div>
+                <h3 className="font-serif text-lg font-bold text-[var(--rideau-text)]">
+                  Programme d’affiliation créateurs ({config.defaultAffiliateRate || 20}%)
+                </h3>
+                <p className="mt-1 text-sm text-[var(--rideau-muted)]">
+                  Partagez votre lien créateur et percevez un pourcentage sur chaque série ou Pass 30 jours débloqué via votre code.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setAffiliatePortal({ open: true, tab: 'join' })}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#ffb020] px-5 py-2 text-xs font-bold text-[#2a1a00] hover:bg-[#ffc048]"
+                >
+                  <Handshake className="h-4 w-4" aria-hidden="true" />
+                  <span>Devenir créateur affilié</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAffiliatePortal({ open: true, tab: 'dashboard' })}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[var(--rideau-border)] px-4 py-2 text-xs font-semibold text-[var(--rideau-text)] hover:bg-[var(--rideau-surface-2)]"
+                >
+                  <span>Suivre mes gains</span>
+                </button>
+              </div>
+            </div>
+
             <div className="rounded-2xl border border-[var(--rideau-border)] bg-[var(--rideau-surface)] p-6">
               <PushPreferencesCard
                 permission={pushPermission}
@@ -616,6 +701,9 @@ export default function App() {
               seriesList={seriesList}
               videos={videos}
               leads={leads}
+              affiliates={affiliates}
+              affiliateSales={affiliateSales}
+              affiliateApplications={affiliateApplications}
               unlocks={unlocks}
               passExpiry={passExpiry}
               progress={progress}
@@ -649,6 +737,15 @@ export default function App() {
               onOpenAlert={handleOpenAlert}
               onClearPushHistory={clearPushHistory}
               onDeleteLead={deleteLead}
+              onCreateAffiliate={createAffiliate}
+              onUpdateAffiliate={updateAffiliate}
+              onDeleteAffiliate={deleteAffiliate}
+              onRecordAffiliateSale={recordAffiliateSale}
+              onToggleAffiliateSaleStatus={toggleAffiliateSaleStatus}
+              onDeleteAffiliateSale={deleteAffiliateSale}
+              onPayoutAffiliate={payoutAffiliate}
+              onApproveAffiliateApplication={approveAffiliateApplication}
+              onDismissAffiliateApplication={dismissAffiliateApplication}
               onClearUnlocks={clearUnlocksOnly}
               onResetAll={resetAllData}
               onOpenStudio={(seriesId, episodeNum) =>
@@ -919,6 +1016,9 @@ export default function App() {
               onOpenAlert={handleOpenAlert}
               onClearPushHistory={clearPushHistory}
               onOpenPaywall={() => setPaywallSeriesId(null)}
+              onOpenAffiliatePortal={(tab = 'join') =>
+                setAffiliatePortal({ open: true, tab })
+              }
             />
           </div>
         )}
@@ -937,6 +1037,14 @@ export default function App() {
           </div>
           <div className="flex flex-wrap items-center justify-center gap-3">
             <PWAInstallButton />
+            <button
+              type="button"
+              onClick={() => setAffiliatePortal({ open: true, tab: 'join' })}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[var(--rideau-border)] px-4 py-2 text-xs font-medium text-[var(--rideau-text)] transition-colors hover:bg-[var(--rideau-surface-2)]"
+            >
+              <Handshake className="h-3.5 w-3.5 text-[#ffb020]" aria-hidden="true" />
+              <span>Affiliation créateurs</span>
+            </button>
             <button
               type="button"
               onClick={() => setIsSettingsOpen(true)}
@@ -969,27 +1077,40 @@ export default function App() {
       <PWAInstallBanner />
 
       {/* Fullscreen 9:16 Vertical Video Player */}
-      {playing && playingSeries && (
-        <PlayerOverlay
-          series={playingSeries}
-          episodeNum={playing.episodeNum}
-          videos={videos}
-          unlocks={effectiveUnlocks}
-          watchedEpisodes={progress[playingSeries.id]?.watched || []}
-          onClose={() => setPlaying(null)}
-          onSelectEpisode={(ep) => handlePlayEpisode(playingSeries.id, ep)}
-          onRequestUnlock={(id) => {
-            setPlaying(null);
-            setPaywallSeriesId(id);
-          }}
-        />
-      )}
+      {playing && playingSeries && (() => {
+        const playingKey = buildOfflineEpisodeKey(playingSeries.id, playing.episodeNum);
+        const cachedRecord = cachedEpisodes[playingKey];
+        const isCachedOffline = Boolean(cachedRecord && cachedRecord.expiresAt > Date.now());
+        return (
+          <PlayerOverlay
+            series={playingSeries}
+            episodeNum={playing.episodeNum}
+            videos={videos}
+            unlocks={effectiveUnlocks}
+            watchedEpisodes={progress[playingSeries.id]?.watched || []}
+            isCachedOffline={isCachedOffline}
+            downloadProgress={downloadingEpisodes[playingKey]}
+            onCacheEpisode={() => cacheEpisode(playingSeries, playing.episodeNum)}
+            onRemoveCachedEpisode={() =>
+              removeCachedEpisode(playingSeries.id, playing.episodeNum)
+            }
+            onClose={() => setPlaying(null)}
+            onSelectEpisode={(ep) => handlePlayEpisode(playingSeries.id, ep)}
+            onRequestUnlock={(id) => {
+              setPlaying(null);
+              setPaywallSeriesId(id);
+            }}
+          />
+        );
+      })()}
 
       {/* Mobile Money Paywall & Code Redemption Modal */}
       {paywallSeriesId !== undefined && (
         <PaywallModal
           series={paywallSeries}
           config={config}
+          activeReferral={activeReferral}
+          onApplyReferralCode={applyReferralCode}
           onClose={() => setPaywallSeriesId(undefined)}
           onRedeemCode={redeemCode}
           onUnlockedSuccess={(targetId) => {
@@ -1005,6 +1126,16 @@ export default function App() {
         />
       )}
 
+      {/* Creator Affiliate Portal Modal */}
+      {affiliatePortal.open && (
+        <AffiliatePortalModal
+          config={config}
+          initialTab={affiliatePortal.tab}
+          initialCode={activeReferral?.code || ''}
+          onClose={() => setAffiliatePortal((prev) => ({ ...prev, open: false }))}
+        />
+      )}
+
       {/* Settings & OLED Night Mode Modal */}
       {isSettingsOpen && (
         <SettingsModal
@@ -1014,6 +1145,16 @@ export default function App() {
           pushPreferences={pushPreferences}
           pushStatusMessage={pushStatusMessage}
           pushHistory={pushHistory}
+          offlineList={offlineList}
+          totalCachedBytes={totalCachedBytes}
+          storageEstimate={storageEstimate}
+          onPlayOfflineEpisode={handlePlayEpisode}
+          onRemoveOfflineEpisode={(seriesId, episodeNum) => {
+            void removeCachedEpisode(seriesId, episodeNum);
+          }}
+          onClearOfflineEpisodes={() => {
+            void clearAllOfflineEpisodes();
+          }}
           onEnablePush={() => void enableNotifications()}
           onDisablePush={() => void disableNotifications()}
           onTogglePushCategory={togglePushCategory}

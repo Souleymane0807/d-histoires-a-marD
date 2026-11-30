@@ -8,11 +8,13 @@ import {
   Download,
   FileVideo,
   Film,
+  Handshake,
   KeyRound,
   LayoutDashboard,
   Lock,
   LockOpen,
   Pencil,
+  Percent,
   Play,
   Plus,
   RotateCcw,
@@ -23,6 +25,7 @@ import {
   Upload,
   Users,
   Video,
+  Wallet,
 } from 'lucide-react';
 import {
   countFreeEpisodes,
@@ -32,6 +35,9 @@ import {
 } from '../data/catalog';
 import { PushAlertRecord, PushPreferences } from '../hooks/usePushNotifications';
 import {
+  AffiliateApplication,
+  AffiliateCreator,
+  AffiliateSaleRecord,
   PosterMotif,
   RideauConfig,
   Series,
@@ -41,13 +47,16 @@ import {
 } from '../types';
 import { PushPreferencesCard } from './PushNotificationsPanel';
 
-type AdminTab = 'overview' | 'series' | 'episodes' | 'monetization' | 'alerts';
+type AdminTab = 'overview' | 'series' | 'episodes' | 'monetization' | 'affiliates' | 'alerts';
 
 interface AdminPanelProps {
   config: RideauConfig;
   seriesList: Series[];
   videos: VideosMap;
   leads: string[];
+  affiliates: AffiliateCreator[];
+  affiliateSales: AffiliateSaleRecord[];
+  affiliateApplications: AffiliateApplication[];
   unlocks: UnlockMap;
   passExpiry: number | null;
   progress: WatchProgressMap;
@@ -87,6 +96,33 @@ interface AdminPanelProps {
   onOpenAlert: (alert: PushAlertRecord) => void;
   onClearPushHistory: () => void;
   onDeleteLead: (contact: string) => void;
+  onCreateAffiliate: (payload: {
+    name: string;
+    contact: string;
+    code: string;
+    commissionRate: number;
+    active?: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onUpdateAffiliate: (
+    id: string,
+    payload: Partial<Pick<AffiliateCreator, 'name' | 'contact' | 'code' | 'commissionRate' | 'active'>>
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteAffiliate: (id: string) => void;
+  onRecordAffiliateSale: (payload: {
+    creatorId: string;
+    plan: 'series' | 'all';
+    seriesId?: string;
+    grossAmount?: number;
+    status?: 'pending' | 'paid';
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onToggleAffiliateSaleStatus: (saleId: string, nextStatus: 'pending' | 'paid') => void;
+  onDeleteAffiliateSale: (saleId: string) => void;
+  onPayoutAffiliate: (creatorId: string) => void;
+  onApproveAffiliateApplication: (
+    appId: string,
+    commissionRate?: number
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onDismissAffiliateApplication: (appId: string) => void;
   onClearUnlocks: () => void;
   onResetAll: () => void;
   onOpenStudio: (seriesId?: string, episodeNum?: number) => void;
@@ -111,6 +147,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   seriesList,
   videos,
   leads,
+  affiliates,
+  affiliateSales,
+  affiliateApplications,
   unlocks,
   passExpiry,
   progress,
@@ -139,6 +178,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onOpenAlert,
   onClearPushHistory,
   onDeleteLead,
+  onCreateAffiliate,
+  onUpdateAffiliate,
+  onDeleteAffiliate,
+  onRecordAffiliateSale,
+  onToggleAffiliateSaleStatus,
+  onDeleteAffiliateSale,
+  onPayoutAffiliate,
+  onApproveAffiliateApplication,
+  onDismissAffiliateApplication,
   onClearUnlocks,
   onResetAll,
   onOpenStudio,
@@ -182,14 +230,44 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [prixToutInput, setPrixToutInput] = useState(String(config.prixTout));
   const [newCodeKey, setNewCodeKey] = useState('');
   const [newCodeTarget, setNewCodeTarget] = useState('*');
+  const [newCodeCreatorId, setNewCodeCreatorId] = useState('');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+
+  // Affiliates tab state
+  const [defaultRateInput, setDefaultRateInput] = useState(String(config.defaultAffiliateRate ?? 20));
+  const [editingAffId, setEditingAffId] = useState<string | null>(null);
+  const [affName, setAffName] = useState('');
+  const [affContact, setAffContact] = useState('');
+  const [affCode, setAffCode] = useState('');
+  const [affRate, setAffRate] = useState(String(config.defaultAffiliateRate ?? 20));
+  const [affActive, setAffActive] = useState(true);
+  const [affFormError, setAffFormError] = useState<string | null>(null);
+  const [copiedAffLinkId, setCopiedAffLinkId] = useState<string | null>(null);
+
+  // Manual sale attribution state
+  const [saleCreatorId, setSaleCreatorId] = useState<string>(affiliates[0]?.id || '');
+  const [salePlan, setSalePlan] = useState<'series' | 'all'>('series');
+  const [saleSeriesId, setSaleSeriesId] = useState<string>(seriesList[0]?.id || '');
 
   useEffect(() => {
     setBrandInput(config.nom);
     setWaInput(config.wa);
     setPrixSerieInput(String(config.prixSerie));
     setPrixToutInput(String(config.prixTout));
-  }, [config.nom, config.wa, config.prixSerie, config.prixTout]);
+    setDefaultRateInput(String(config.defaultAffiliateRate ?? 20));
+  }, [config.nom, config.wa, config.prixSerie, config.prixTout, config.defaultAffiliateRate]);
+
+  useEffect(() => {
+    if (affiliates.length > 0 && !affiliates.some((a) => a.id === saleCreatorId)) {
+      setSaleCreatorId(affiliates[0].id);
+    }
+  }, [affiliates, saleCreatorId]);
+
+  useEffect(() => {
+    if (seriesList.length > 0 && !seriesList.some((s) => s.id === saleSeriesId)) {
+      setSaleSeriesId(seriesList[0].id);
+    }
+  }, [seriesList, saleSeriesId]);
 
   // Alerts / Leads tab state
   const [broadcastTitle, setBroadcastTitle] = useState('');
@@ -248,6 +326,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     { id: 'series', label: 'Séries & Catalogue', icon: Film },
     { id: 'episodes', label: 'Épisodes & Vidéos', icon: Video },
     { id: 'monetization', label: 'Tarifs & Codes', icon: KeyRound },
+    { id: 'affiliates', label: 'Affiliation créateurs', icon: Handshake },
     { id: 'alerts', label: 'Alertes & Abonnés', icon: Users },
   ];
 
@@ -373,18 +452,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     e.preventDefault();
     const clean = newCodeKey.trim().toUpperCase();
     if (!clean) return;
+    const nextCodeAffiliates = { ...(config.codeAffiliates || {}) };
+    if (newCodeCreatorId) {
+      nextCodeAffiliates[clean] = newCodeCreatorId;
+    } else {
+      delete nextCodeAffiliates[clean];
+    }
     onUpdateConfig({
       ...config,
       codes: { ...config.codes, [clean]: newCodeTarget },
+      codeAffiliates: nextCodeAffiliates,
     });
     setNewCodeKey('');
+    setNewCodeCreatorId('');
     showToast(`Code ${clean} activé`);
   };
 
   const handleDeleteCode = (code: string) => {
     const next = { ...config.codes };
     delete next[code];
-    onUpdateConfig({ ...config, codes: next });
+    const nextCodeAffiliates = { ...(config.codeAffiliates || {}) };
+    delete nextCodeAffiliates[code];
+    onUpdateConfig({ ...config, codes: next, codeAffiliates: nextCodeAffiliates });
     showToast(`Code ${code} supprimé`);
   };
 
@@ -396,6 +485,144 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     } catch {
       // Ignore clipboard failures
     }
+  };
+
+  const affiliateStats = useMemo(() => {
+    const activeCount = affiliates.filter((a) => a.active).length;
+    const grossTotal = affiliateSales.reduce((sum, s) => sum + s.grossAmount, 0);
+    const pendingTotal = affiliateSales
+      .filter((s) => s.status === 'pending')
+      .reduce((sum, s) => sum + s.commissionAmount, 0);
+    const paidTotal = affiliateSales
+      .filter((s) => s.status === 'paid')
+      .reduce((sum, s) => sum + s.commissionAmount, 0);
+    return {
+      activeCount,
+      grossTotal,
+      pendingTotal,
+      paidTotal,
+      salesCount: affiliateSales.length,
+    };
+  }, [affiliates, affiliateSales]);
+
+  const handleGenerateAffCode = () => {
+    const prefix =
+      affName
+        .trim()
+        .toUpperCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^A-Z0-9]/g, '')
+        .slice(0, 5) || 'CREA';
+    const suffix = Math.floor(10 + Math.random() * 89);
+    setAffCode(`${prefix}-${suffix}`);
+  };
+
+  const handleSaveDefaultRate = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = Math.max(1, Math.min(80, Math.round(Number(defaultRateInput) || 20)));
+    onUpdateConfig({ ...config, defaultAffiliateRate: parsed });
+    showToast(`Taux d’intérêt par défaut fixé à ${parsed}%`);
+  };
+
+  const handleSubmitAffiliate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAffFormError(null);
+    const parsedRate = Number(affRate);
+    const cleanRate = Number.isFinite(parsedRate)
+      ? Math.max(1, Math.min(80, Number(parsedRate.toFixed(1))))
+      : config.defaultAffiliateRate ?? 20;
+
+    if (editingAffId) {
+      const res = await onUpdateAffiliate(editingAffId, {
+        name: affName,
+        contact: affContact,
+        code: affCode,
+        commissionRate: cleanRate,
+        active: affActive,
+      });
+      if (!res.ok) {
+        setAffFormError(res.error || 'Modification impossible.');
+        return;
+      }
+      setEditingAffId(null);
+      setAffName('');
+      setAffContact('');
+      setAffCode('');
+      setAffRate(String(config.defaultAffiliateRate ?? 20));
+      setAffActive(true);
+      showToast('Créateur affilié mis à jour');
+      return;
+    }
+
+    const res = await onCreateAffiliate({
+      name: affName,
+      contact: affContact,
+      code: affCode,
+      commissionRate: cleanRate,
+      active: affActive,
+    });
+    if (!res.ok) {
+      setAffFormError(res.error || 'Création impossible.');
+      return;
+    }
+    setAffName('');
+    setAffContact('');
+    setAffCode('');
+    setAffRate(String(config.defaultAffiliateRate ?? 20));
+    setAffActive(true);
+    showToast('Nouveau créateur affilié créé');
+  };
+
+  const handleCopyAffiliateLink = async (creator: AffiliateCreator) => {
+    const link = `${window.location.origin}/?ref=${encodeURIComponent(creator.code)}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopiedAffLinkId(creator.id);
+      window.setTimeout(() => setCopiedAffLinkId(null), 2000);
+      showToast(`Lien d’affiliation ${creator.code} copié`);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  const handleRecordManualSale = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!saleCreatorId) return;
+    const res = await onRecordAffiliateSale({
+      creatorId: saleCreatorId,
+      plan: salePlan,
+      seriesId: salePlan === 'series' ? saleSeriesId : undefined,
+    });
+    if (res.ok) {
+      showToast('Vente affiliée enregistrée et commission calculée');
+    }
+  };
+
+  const handleExportAffiliatesCSV = () => {
+    if (affiliateSales.length === 0) return;
+    const header = 'date,createur,code,offre,brut_fcfa,taux_pct,commission_fcfa,statut,source';
+    const rows = affiliateSales.map((s) =>
+      [
+        new Date(s.createdAt).toISOString(),
+        `"${s.creatorName.replace(/"/g, '""')}"`,
+        s.creatorCode,
+        s.plan === 'all' ? 'Pass 30j' : `"${(s.seriesTitle || 'Série').replace(/"/g, '""')}"`,
+        s.grossAmount,
+        s.commissionRate,
+        s.commissionAmount,
+        s.status === 'paid' ? 'Versé' : 'En attente',
+        s.source,
+      ].join(',')
+    );
+    const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `rideau-affiliation-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Journal d’affiliation exporté en CSV');
   };
 
   const handleDeleteLead = (lead: string) => {
@@ -423,6 +650,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       seriesList,
       videos,
       alerts: leads,
+      affiliates,
+      affiliateSales,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1391,7 +1620,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     value={newCodeKey}
                     onChange={(e) => setNewCodeKey(e.target.value.toUpperCase())}
                     placeholder="Ex : VIP-COCODY"
-                    className="min-h-[42px] min-w-[160px] flex-1 rounded-xl border border-[var(--rideau-border)] bg-[var(--rideau-bg)] px-3.5 py-2 font-mono text-xs uppercase text-[var(--rideau-text)] focus:border-[#ffb020] focus:outline-none"
+                    className="min-h-[42px] min-w-[150px] flex-1 rounded-xl border border-[var(--rideau-border)] bg-[var(--rideau-bg)] px-3.5 py-2 font-mono text-xs uppercase text-[var(--rideau-text)] focus:border-[#ffb020] focus:outline-none"
                   />
                   <button
                     type="button"
@@ -1412,6 +1641,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       </option>
                     ))}
                   </select>
+                  {affiliates.length > 0 && (
+                    <select
+                      value={newCodeCreatorId}
+                      onChange={(e) => setNewCodeCreatorId(e.target.value)}
+                      aria-label="Attribuer à un créateur affilié"
+                      className="min-h-[42px] rounded-xl border border-[var(--rideau-border)] bg-[var(--rideau-bg)] px-3 py-2 text-xs text-[var(--rideau-text)] focus:border-[#ffb020] focus:outline-none"
+                    >
+                      <option value="">Sans parrain créateur</option>
+                      {affiliates.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          Parrain : {a.name} ({a.commissionRate}%)
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <button
                     type="submit"
                     className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[#ffb020] px-5 py-2 text-xs font-bold text-[#2a1a00] hover:bg-[#ffc048]"
@@ -1432,6 +1676,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       target === '*'
                         ? 'Pass 30 jours · Toutes les séries'
                         : seriesList.find((s) => s.id === target)?.t || target;
+                    const linkedAffId = config.codeAffiliates?.[code];
+                    const linkedAff = linkedAffId
+                      ? affiliates.find((a) => a.id === linkedAffId)
+                      : undefined;
                     const isCopied = copiedCode === code;
                     return (
                       <div
@@ -1442,6 +1690,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           <span className="font-mono font-bold text-[#ffb020]">{code}</span>
                           <span className="mx-2 text-[var(--rideau-muted)]">·</span>
                           <span className="text-[var(--rideau-text)]">{targetLabel}</span>
+                          {linkedAff && (
+                            <>
+                              <span className="mx-2 text-[var(--rideau-muted)]">·</span>
+                              <span className="font-medium text-[#5be3a0]">
+                                Affilié : {linkedAff.name} ({linkedAff.commissionRate}%)
+                              </span>
+                            </>
+                          )}
                         </div>
                         <div className="flex items-center gap-2">
                           <button
@@ -1475,6 +1731,572 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     );
                   })}
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: CREATOR AFFILIATION & COMMISSION RATES */}
+          {activeTab === 'affiliates' && (
+            <div className="space-y-6">
+              {/* 4-Column KPI Strip */}
+              <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+                <div className="rounded-2xl border border-[var(--rideau-border)] bg-[var(--rideau-surface)] p-5 space-y-1.5">
+                  <p className="text-xs font-medium text-[var(--rideau-muted)]">Créateurs affiliés</p>
+                  <p className="font-mono text-2xl font-bold text-[var(--rideau-text)] tabular-nums">
+                    {affiliateStats.activeCount}
+                    <span className="text-sm font-normal text-[var(--rideau-muted)]">
+                      /{affiliates.length}
+                    </span>
+                  </p>
+                  <p className="text-xs text-[var(--rideau-muted)]">Actifs sur la plateforme</p>
+                </div>
+
+                <div className="rounded-2xl border border-[var(--rideau-border)] bg-[var(--rideau-surface)] p-5 space-y-1.5">
+                  <p className="text-xs font-medium text-[var(--rideau-muted)]">Taux d’intérêt de base</p>
+                  <p className="font-mono text-2xl font-bold text-[#ffb020] tabular-nums">
+                    {config.defaultAffiliateRate ?? 20}%
+                  </p>
+                  <p className="text-xs text-[var(--rideau-muted)]">Configurable par créateur</p>
+                </div>
+
+                <div className="rounded-2xl border border-[var(--rideau-border)] bg-[var(--rideau-surface)] p-5 space-y-1.5">
+                  <p className="text-xs font-medium text-[var(--rideau-muted)]">Ventes parrainées</p>
+                  <p className="font-mono text-2xl font-bold text-[var(--rideau-text)] tabular-nums">
+                    {formatFCFA(affiliateStats.grossTotal)}
+                  </p>
+                  <p className="text-xs text-[var(--rideau-muted)] tabular-nums">
+                    {affiliateStats.salesCount} {affiliateStats.salesCount > 1 ? 'conversions' : 'conversion'}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-[var(--rideau-border)] bg-[var(--rideau-surface)] p-5 space-y-1.5">
+                  <p className="text-xs font-medium text-[var(--rideau-muted)]">Intérêts à verser</p>
+                  <p className="font-mono text-2xl font-bold text-[#5be3a0] tabular-nums">
+                    {formatFCFA(affiliateStats.pendingTotal)}
+                  </p>
+                  <p className="text-xs text-[var(--rideau-muted)] tabular-nums">
+                    {formatFCFA(affiliateStats.paidTotal)} déjà versés
+                  </p>
+                </div>
+              </div>
+
+              {/* Default Affiliate Rate Setting */}
+              <form
+                onSubmit={handleSaveDefaultRate}
+                className="flex flex-wrap items-end justify-between gap-4 rounded-2xl border border-[var(--rideau-border)] bg-[var(--rideau-surface)] p-5"
+              >
+                <div className="space-y-1">
+                  <h2 className="font-serif text-lg font-bold text-[var(--rideau-text)]">
+                    Taux d’intérêt par défaut du programme
+                  </h2>
+                  <p className="text-xs text-[var(--rideau-muted)]">
+                    Pourcentage reversé aux créateurs sur chaque série ({formatFCFA(config.prixSerie)}) ou Pass 30 jours ({formatFCFA(config.prixTout)}).
+                  </p>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <div className="relative w-28">
+                    <input
+                      type="number"
+                      min="1"
+                      max="80"
+                      value={defaultRateInput}
+                      onChange={(e) => setDefaultRateInput(e.target.value)}
+                      aria-label="Taux d’intérêt par défaut en pourcentage"
+                      className="min-h-[42px] w-full rounded-xl border border-[var(--rideau-border)] bg-[var(--rideau-bg)] pl-3.5 pr-8 font-mono text-sm font-bold text-[var(--rideau-text)] tabular-nums focus:border-[#ffb020] focus:outline-none"
+                    />
+                    <Percent className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#ffb020]" />
+                  </div>
+                  <button
+                    type="submit"
+                    className="min-h-[42px] rounded-full bg-[#ffb020] px-5 py-2 text-xs font-bold text-[#2a1a00] hover:bg-[#ffc048] whitespace-nowrap"
+                  >
+                    Enregistrer le taux
+                  </button>
+                </div>
+              </form>
+
+              {/* Pending Creator Applications */}
+              {affiliateApplications.length > 0 && (
+                <div className="rounded-2xl border border-[#ffb020]/35 bg-[var(--rideau-surface)] overflow-hidden">
+                  <div className="border-b border-[var(--rideau-border)] px-5 py-4">
+                    <h2 className="font-serif text-lg font-bold text-[var(--rideau-text)]">
+                      Demandes de créateurs en attente ({affiliateApplications.length})
+                    </h2>
+                    <p className="text-xs text-[var(--rideau-muted)]">
+                      Approuvez une candidature pour générer immédiatement son code et son lien d’affiliation.
+                    </p>
+                  </div>
+                  <div className="divide-y divide-[var(--rideau-border)]">
+                    {affiliateApplications.map((appItem) => (
+                      <div
+                        key={appItem.id}
+                        className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-xs"
+                      >
+                        <div className="space-y-0.5">
+                          <p className="font-semibold text-[var(--rideau-text)]">{appItem.name}</p>
+                          <p className="text-[var(--rideau-muted)]">
+                            {appItem.contact}
+                            {appItem.channel ? ` · ${appItem.channel}` : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await onApproveAffiliateApplication(
+                                appItem.id,
+                                config.defaultAffiliateRate
+                              );
+                              if (res.ok) showToast(`${appItem.name} approuvé en créateur affilié`);
+                            }}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-[#5be3a0] px-4 py-1.5 font-bold text-[#052410] hover:opacity-90"
+                          >
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Approuver ({config.defaultAffiliateRate}%)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDismissAffiliateApplication(appItem.id)}
+                            className="min-h-[36px] rounded-full border border-[var(--rideau-border)] px-3 py-1.5 font-medium text-[var(--rideau-muted)] hover:text-[#ff4d6d]"
+                          >
+                            Ignorer
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Create / Edit Affiliate Creator Form */}
+              <form
+                onSubmit={(e) => void handleSubmitAffiliate(e)}
+                className="rounded-2xl border border-[var(--rideau-border)] bg-[var(--rideau-surface)] p-6 space-y-4"
+              >
+                <div className="flex items-center justify-between gap-4">
+                  <h2 className="font-serif text-xl font-bold text-[var(--rideau-text)]">
+                    {editingAffId ? 'Modifier le créateur affilié' : 'Ajouter un créateur affilié'}
+                  </h2>
+                  {editingAffId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingAffId(null);
+                        setAffName('');
+                        setAffContact('');
+                        setAffCode('');
+                        setAffRate(String(config.defaultAffiliateRate ?? 20));
+                        setAffActive(true);
+                        setAffFormError(null);
+                      }}
+                      className="text-xs font-semibold text-[var(--rideau-muted)] hover:text-[var(--rideau-text)]"
+                    >
+                      Annuler
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="aff-name" className="block text-xs font-medium text-[var(--rideau-muted)]">
+                      Nom du créateur / partenaire
+                    </label>
+                    <input
+                      id="aff-name"
+                      required
+                      value={affName}
+                      onChange={(e) => setAffName(e.target.value)}
+                      placeholder="Ex : Aya Drama TV"
+                      className="mt-1 min-h-[42px] w-full rounded-xl border border-[var(--rideau-border)] bg-[var(--rideau-bg)] px-3.5 py-2 text-sm text-[var(--rideau-text)] focus:border-[#ffb020] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="aff-contact" className="block text-xs font-medium text-[var(--rideau-muted)]">
+                      Contact paiement (WhatsApp / Mobile Money / E-mail)
+                    </label>
+                    <input
+                      id="aff-contact"
+                      required
+                      value={affContact}
+                      onChange={(e) => setAffContact(e.target.value)}
+                      placeholder="Ex : 2250700000000"
+                      className="mt-1 min-h-[42px] w-full rounded-xl border border-[var(--rideau-border)] bg-[var(--rideau-bg)] px-3.5 py-2 text-sm text-[var(--rideau-text)] focus:border-[#ffb020] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <div>
+                    <label htmlFor="aff-code" className="block text-xs font-medium text-[var(--rideau-muted)]">
+                      Code d’affiliation unique
+                    </label>
+                    <div className="mt-1 flex gap-2">
+                      <input
+                        id="aff-code"
+                        required
+                        value={affCode}
+                        onChange={(e) => setAffCode(e.target.value.toUpperCase())}
+                        placeholder="Ex : AYA-20"
+                        className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-[var(--rideau-border)] bg-[var(--rideau-bg)] px-3 font-mono text-sm uppercase text-[var(--rideau-text)] focus:border-[#ffb020] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleGenerateAffCode}
+                        className="min-h-[42px] rounded-xl border border-[var(--rideau-border)] bg-[var(--rideau-bg)] px-3 text-xs font-semibold text-[var(--rideau-muted)] hover:text-[var(--rideau-text)] whitespace-nowrap"
+                      >
+                        Générer
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="aff-rate" className="block text-xs font-medium text-[var(--rideau-muted)]">
+                      Taux d’intérêt (%)
+                    </label>
+                    <input
+                      id="aff-rate"
+                      type="number"
+                      min="1"
+                      max="80"
+                      step="0.5"
+                      required
+                      value={affRate}
+                      onChange={(e) => setAffRate(e.target.value)}
+                      className="mt-1 min-h-[42px] w-full rounded-xl border border-[var(--rideau-border)] bg-[var(--rideau-bg)] px-3.5 py-2 font-mono text-sm text-[var(--rideau-text)] tabular-nums focus:border-[#ffb020] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex items-end">
+                    <label className="flex min-h-[42px] w-full cursor-pointer items-center justify-between rounded-xl border border-[var(--rideau-border)] bg-[var(--rideau-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--rideau-text)]">
+                      <span>Programme actif</span>
+                      <input
+                        type="checkbox"
+                        checked={affActive}
+                        onChange={(e) => setAffActive(e.target.checked)}
+                        className="h-4 w-4 accent-[#ffb020]"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {affFormError && (
+                  <p className="text-xs font-medium text-[#ff4d6d]">{affFormError}</p>
+                )}
+
+                <button
+                  type="submit"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#ffb020] px-6 py-2 text-sm font-bold text-[#2a1a00] hover:bg-[#ffc048]"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span>{editingAffId ? 'Enregistrer le créateur' : 'Créer le créateur affilié'}</span>
+                </button>
+              </form>
+
+              {/* Creators Directory & Earnings Summary */}
+              <div className="rounded-2xl border border-[var(--rideau-border)] bg-[var(--rideau-surface)] overflow-hidden">
+                <div className="border-b border-[var(--rideau-border)] px-5 py-4">
+                  <h2 className="font-serif text-xl font-bold text-[var(--rideau-text)]">
+                    Créateurs & commissions ({affiliates.length})
+                  </h2>
+                  <p className="text-xs text-[var(--rideau-muted)]">
+                    Partagez leur lien <span className="font-mono">?ref=CODE</span> et suivez les gains générés à leur taux d’intérêt.
+                  </p>
+                </div>
+
+                {affiliates.length === 0 ? (
+                  <p className="px-5 py-8 text-center text-xs text-[var(--rideau-muted)]">
+                    Aucun créateur affilié enregistré pour le moment.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--rideau-border)]">
+                    {affiliates.map((creator) => {
+                      const sales = affiliateSales.filter((s) => s.creatorId === creator.id);
+                      const pendingAmt = sales
+                        .filter((s) => s.status === 'pending')
+                        .reduce((sum, s) => sum + s.commissionAmount, 0);
+                      const paidAmt = sales
+                        .filter((s) => s.status === 'paid')
+                        .reduce((sum, s) => sum + s.commissionAmount, 0);
+                      const isCopied = copiedAffLinkId === creator.id;
+
+                      return (
+                        <div
+                          key={creator.id}
+                          className="flex flex-col gap-3 px-5 py-4 lg:flex-row lg:items-center lg:justify-between"
+                        >
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-serif text-lg font-bold text-[var(--rideau-text)]">
+                                {creator.name}
+                              </span>
+                              <span className="font-mono text-xs font-bold text-[#ffb020]">
+                                {creator.code}
+                              </span>
+                              <span className="text-xs font-semibold text-[var(--rideau-muted)] tabular-nums">
+                                · Taux {creator.commissionRate}% ·{' '}
+                                <span className={creator.active ? 'text-[#5be3a0]' : 'text-[#ff4d6d]'}>
+                                  {creator.active ? 'Actif' : 'Suspendu'}
+                                </span>
+                              </span>
+                            </div>
+                            <p className="text-xs text-[var(--rideau-muted)] tabular-nums">
+                              {creator.contact} · {sales.length} ventes ·{' '}
+                              <span className="font-semibold text-[#ffb020]">
+                                {formatFCFA(pendingAmt)} à verser
+                              </span>{' '}
+                              · <span className="text-[#5be3a0]">{formatFCFA(paidAmt)} versés</span>
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyAffiliateLink(creator)}
+                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[var(--rideau-surface-2)] px-3.5 py-1.5 text-xs font-semibold text-[var(--rideau-text)] hover:bg-[var(--rideau-surface-3)]"
+                            >
+                              {isCopied ? (
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-[#5be3a0]" aria-hidden="true" />
+                                  <span className="text-[#5be3a0]">Lien copié</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3.5 w-3.5 text-[#ffb020]" aria-hidden="true" />
+                                  <span>Copier le lien</span>
+                                </>
+                              )}
+                            </button>
+
+                            {pendingAmt > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onPayoutAffiliate(creator.id);
+                                  showToast(`Versement validé pour ${creator.name}`);
+                                }}
+                                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[#5be3a0] px-3.5 py-1.5 text-xs font-bold text-[#052410] hover:opacity-90"
+                              >
+                                <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Solder ({formatFCFA(pendingAmt)})</span>
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingAffId(creator.id);
+                                setAffName(creator.name);
+                                setAffContact(creator.contact);
+                                setAffCode(creator.code);
+                                setAffRate(String(creator.commissionRate));
+                                setAffActive(creator.active);
+                                setAffFormError(null);
+                              }}
+                              className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[var(--rideau-border)] px-3 py-1.5 text-xs font-semibold text-[var(--rideau-muted)] hover:text-[var(--rideau-text)]"
+                            >
+                              <Pencil className="h-3 w-3" aria-hidden="true" />
+                              <span>Modifier</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onDeleteAffiliate(creator.id);
+                                showToast(`Créateur ${creator.name} supprimé`);
+                              }}
+                              aria-label={`Supprimer ${creator.name}`}
+                              className="inline-flex min-h-[36px] items-center justify-center rounded-full border border-[var(--rideau-border)] p-2 text-[var(--rideau-muted)] hover:text-[#ff4d6d]"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Manual Mobile Money Sale Attribution */}
+              {affiliates.length > 0 && (
+                <form
+                  onSubmit={(e) => void handleRecordManualSale(e)}
+                  className="rounded-2xl border border-[var(--rideau-border)] bg-[var(--rideau-surface)] p-6 space-y-4"
+                >
+                  <div>
+                    <h2 className="font-serif text-lg font-bold text-[var(--rideau-text)]">
+                      Attribuer une vente Mobile Money manuellement
+                    </h2>
+                    <p className="text-xs text-[var(--rideau-muted)]">
+                      Les codes saisis par les spectateurs avec un code parrain sont crédités automatiquement ; utilisez ce formulaire pour toute commande reçue directement sur WhatsApp.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-end gap-3">
+                    <div className="min-w-[180px] flex-1">
+                      <label htmlFor="sale-creator" className="block text-xs font-medium text-[var(--rideau-muted)]">
+                        Créateur affilié
+                      </label>
+                      <select
+                        id="sale-creator"
+                        value={saleCreatorId}
+                        onChange={(e) => setSaleCreatorId(e.target.value)}
+                        className="mt-1 min-h-[42px] w-full rounded-xl border border-[var(--rideau-border)] bg-[var(--rideau-bg)] px-3 py-2 text-xs text-[var(--rideau-text)] focus:border-[#ffb020] focus:outline-none"
+                      >
+                        {affiliates.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name} ({a.code} · {a.commissionRate}%)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="min-w-[160px]">
+                      <label htmlFor="sale-plan" className="block text-xs font-medium text-[var(--rideau-muted)]">
+                        Formule vendue
+                      </label>
+                      <select
+                        id="sale-plan"
+                        value={salePlan}
+                        onChange={(e) => setSalePlan(e.target.value as 'series' | 'all')}
+                        className="mt-1 min-h-[42px] w-full rounded-xl border border-[var(--rideau-border)] bg-[var(--rideau-bg)] px-3 py-2 text-xs text-[var(--rideau-text)] focus:border-[#ffb020] focus:outline-none"
+                      >
+                        <option value="series">1 Série ({formatFCFA(config.prixSerie)})</option>
+                        <option value="all">Pass 30j ({formatFCFA(config.prixTout)})</option>
+                      </select>
+                    </div>
+
+                    {salePlan === 'series' && seriesList.length > 0 && (
+                      <div className="min-w-[180px] flex-1">
+                        <label htmlFor="sale-series" className="block text-xs font-medium text-[var(--rideau-muted)]">
+                          Série concernée
+                        </label>
+                        <select
+                          id="sale-series"
+                          value={saleSeriesId}
+                          onChange={(e) => setSaleSeriesId(e.target.value)}
+                          className="mt-1 min-h-[42px] w-full rounded-xl border border-[var(--rideau-border)] bg-[var(--rideau-bg)] px-3 py-2 text-xs text-[var(--rideau-text)] focus:border-[#ffb020] focus:outline-none"
+                        >
+                          {seriesList.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.t}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      className="min-h-[42px] rounded-full bg-[#ffb020] px-5 py-2 text-xs font-bold text-[#2a1a00] hover:bg-[#ffc048] whitespace-nowrap"
+                    >
+                      Créditer la commission
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Sales & Commissions Ledger */}
+              <div className="rounded-2xl border border-[var(--rideau-border)] bg-[var(--rideau-surface)] overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rideau-border)] px-5 py-4">
+                  <div>
+                    <h2 className="font-serif text-xl font-bold text-[var(--rideau-text)]">
+                      Journal des commissions
+                    </h2>
+                    <p className="text-xs text-[var(--rideau-muted)]">
+                      Suivi détaillé des ventes parrainées et des versements effectués.
+                    </p>
+                  </div>
+                  {affiliateSales.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleExportAffiliatesCSV}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[var(--rideau-border)] px-3.5 py-1.5 text-xs font-semibold text-[var(--rideau-text)] hover:bg-[var(--rideau-surface-2)]"
+                    >
+                      <Download className="h-3.5 w-3.5 text-[#ffb020]" aria-hidden="true" />
+                      <span>Exporter CSV</span>
+                    </button>
+                  )}
+                </div>
+
+                {affiliateSales.length === 0 ? (
+                  <p className="px-5 py-8 text-center text-xs text-[var(--rideau-muted)]">
+                    Aucune vente affiliée enregistrée pour l’instant.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-[var(--rideau-border)] text-[var(--rideau-muted)]">
+                        <tr>
+                          <th className="px-5 py-3 font-medium">Date</th>
+                          <th className="px-4 py-3 font-medium">Créateur</th>
+                          <th className="px-4 py-3 font-medium">Offre</th>
+                          <th className="px-4 py-3 font-medium text-right">Brut</th>
+                          <th className="px-4 py-3 font-medium text-right">Taux</th>
+                          <th className="px-4 py-3 font-medium text-right">Commission</th>
+                          <th className="px-5 py-3 font-medium text-right">Statut</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--rideau-border)]">
+                        {affiliateSales.map((sale) => (
+                          <tr key={sale.id} className="hover:bg-[var(--rideau-surface-alt)]/60">
+                            <td className="px-5 py-3 text-[var(--rideau-muted)] tabular-nums whitespace-nowrap">
+                              {new Date(sale.createdAt).toLocaleDateString('fr-FR')}
+                            </td>
+                            <td className="px-4 py-3">
+                              <span className="font-semibold text-[var(--rideau-text)]">
+                                {sale.creatorName}
+                              </span>
+                              <span className="ml-1.5 font-mono text-[11px] text-[#ffb020]">
+                                {sale.creatorCode}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-[var(--rideau-muted)]">
+                              {sale.plan === 'all' ? 'Pass 30 jours' : sale.seriesTitle || '1 Série'}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-[var(--rideau-muted)] tabular-nums whitespace-nowrap">
+                              {formatFCFA(sale.grossAmount)}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-[var(--rideau-text)] tabular-nums whitespace-nowrap">
+                              {sale.commissionRate}%
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono font-bold text-[#ffb020] tabular-nums whitespace-nowrap">
+                              {formatFCFA(sale.commissionAmount)}
+                            </td>
+                            <td className="px-5 py-3 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onToggleAffiliateSaleStatus(
+                                      sale.id,
+                                      sale.status === 'paid' ? 'pending' : 'paid'
+                                    )
+                                  }
+                                  className={`rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
+                                    sale.status === 'paid'
+                                      ? 'bg-[#5be3a0]/15 text-[#5be3a0] hover:bg-[#5be3a0]/25'
+                                      : 'bg-[#ffb020]/15 text-[#ffb020] hover:bg-[#ffb020]/25'
+                                  }`}
+                                >
+                                  {sale.status === 'paid' ? 'Versé' : 'Marquer versé'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteAffiliateSale(sale.id)}
+                                  aria-label="Supprimer cette ligne"
+                                  className="p-1 text-[var(--rideau-muted)] hover:text-[#ff4d6d]"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             </div>
           )}

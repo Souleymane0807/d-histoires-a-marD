@@ -25,12 +25,51 @@ interface SeriesRecord {
   episodeRestrictions?: Record<string, boolean>;
 }
 
+interface AffiliateCreatorRecord {
+  id: string;
+  name: string;
+  contact: string;
+  code: string;
+  commissionRate: number;
+  active: boolean;
+  createdAt: number;
+}
+
+interface AffiliateSaleRecord {
+  id: string;
+  creatorId: string;
+  creatorCode: string;
+  creatorName: string;
+  plan: 'series' | 'all';
+  seriesId?: string;
+  seriesTitle?: string;
+  grossAmount: number;
+  commissionRate: number;
+  commissionAmount: number;
+  status: 'pending' | 'paid';
+  source: 'code' | 'manual';
+  accessCode?: string;
+  createdAt: number;
+  paidAt?: number;
+}
+
+interface AffiliateApplicationRecord {
+  id: string;
+  name: string;
+  contact: string;
+  channel: string;
+  desiredRate?: number;
+  createdAt: number;
+}
+
 interface RideauConfigRecord {
   nom: string;
   wa: string;
   prixSerie: number;
   prixTout: number;
+  defaultAffiliateRate: number;
   codes: Record<string, string>;
+  codeAffiliates?: Record<string, string>;
 }
 
 interface AdminCredentialRecord {
@@ -44,6 +83,9 @@ interface ServerState {
   seriesList: SeriesRecord[];
   videos: Record<string, string[]>;
   leads: string[];
+  affiliates: AffiliateCreatorRecord[];
+  affiliateSales: AffiliateSaleRecord[];
+  affiliateApplications: AffiliateApplicationRecord[];
   adminCredential: AdminCredentialRecord | null;
 }
 
@@ -71,7 +113,9 @@ const DEFAULT_SERVER_CONFIG: RideauConfigRecord = {
   wa: '2250700000000',
   prixSerie: 500,
   prixTout: 2000,
+  defaultAffiliateRate: 20,
   codes: {},
+  codeAffiliates: {},
 };
 
 const DEFAULT_SERVER_SERIES: SeriesRecord[] = [];
@@ -84,6 +128,9 @@ function createInitialState(): ServerState {
     seriesList: structuredClone(DEFAULT_SERVER_SERIES),
     videos: structuredClone(DEFAULT_SERVER_VIDEOS),
     leads: [],
+    affiliates: [],
+    affiliateSales: [],
+    affiliateApplications: [],
     adminCredential: null,
   };
 }
@@ -102,6 +149,11 @@ function loadState(): ServerState {
       videos: parsed.videos ? { ...base.videos, ...parsed.videos } : base.videos,
       leads: Array.isArray(parsed.leads)
         ? parsed.leads.filter((x): x is string => typeof x === 'string')
+        : [],
+      affiliates: Array.isArray(parsed.affiliates) ? parsed.affiliates : [],
+      affiliateSales: Array.isArray(parsed.affiliateSales) ? parsed.affiliateSales : [],
+      affiliateApplications: Array.isArray(parsed.affiliateApplications)
+        ? parsed.affiliateApplications
         : [],
       adminCredential:
         parsed.adminCredential &&
@@ -413,15 +465,90 @@ async function startServer() {
         wa: serverState.config.wa,
         prixSerie: serverState.config.prixSerie,
         prixTout: serverState.config.prixTout,
+        defaultAffiliateRate: serverState.config.defaultAffiliateRate,
       },
       seriesList: serverState.seriesList,
       videos: serverState.videos,
     });
   });
 
+  app.get('/api/public/affiliate-check', (req, res) => {
+    const raw = typeof req.query.code === 'string' ? req.query.code : '';
+    const code = raw.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32);
+    if (!code) {
+      res.json({ valid: false });
+      return;
+    }
+    const creator = serverState.affiliates.find((a) => a.code === code);
+    if (!creator) {
+      res.json({ valid: false });
+      return;
+    }
+    const sales = serverState.affiliateSales.filter((s) => s.creatorId === creator.id);
+    const pendingEarnings = sales
+      .filter((s) => s.status === 'pending')
+      .reduce((sum, s) => sum + s.commissionAmount, 0);
+    const paidEarnings = sales
+      .filter((s) => s.status === 'paid')
+      .reduce((sum, s) => sum + s.commissionAmount, 0);
+
+    res.json({
+      valid: creator.active,
+      code: creator.code,
+      name: creator.name,
+      commissionRate: creator.commissionRate,
+      active: creator.active,
+      salesCount: sales.length,
+      pendingEarnings,
+      paidEarnings,
+      totalEarnings: pendingEarnings + paidEarnings,
+    });
+  });
+
+  app.post('/api/public/affiliate-apply', (req, res) => {
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 80) : '';
+    const contact = typeof req.body?.contact === 'string' ? req.body.contact.trim().slice(0, 120) : '';
+    const channel = typeof req.body?.channel === 'string' ? req.body.channel.trim().slice(0, 140) : '';
+
+    if (name.length < 2) {
+      res.status(400).json({ error: 'Veuillez saisir votre nom complet ou pseudo de créateur.' });
+      return;
+    }
+    const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact);
+    const digits = contact.replace(/[^0-9]/g, '');
+    const isPhone = digits.length >= 8 && digits.length <= 15;
+    if (!isEmail && !isPhone) {
+      res.status(400).json({ error: 'Indiquez un numéro WhatsApp / Mobile Money ou e-mail valide.' });
+      return;
+    }
+
+    const exists = serverState.affiliateApplications.some(
+      (a) => a.contact.toLowerCase() === contact.toLowerCase()
+    );
+    if (!exists) {
+      const entry: AffiliateApplicationRecord = {
+        id: crypto.randomUUID(),
+        name,
+        contact,
+        channel,
+        desiredRate: serverState.config.defaultAffiliateRate,
+        createdAt: Date.now(),
+      };
+      serverState.affiliateApplications = [entry, ...serverState.affiliateApplications].slice(0, 200);
+      saveState(serverState);
+    }
+    res.status(201).json({
+      ok: true,
+      message: 'Votre demande d’affiliation a bien été enregistrée. L’administration vous contactera très vite.',
+    });
+  });
+
   app.post('/api/public/redeem', (req, res) => {
     const rawCode = typeof req.body?.code === 'string' ? req.body.code : '';
     const normalized = rawCode.trim().toUpperCase();
+    const rawRef = typeof req.body?.refCode === 'string' ? req.body.refCode : '';
+    const refNormalized = rawRef.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32);
+
     if (!normalized || normalized.length > 64) {
       res.status(400).json({ ok: false, message: 'Code invalide. Vérifie les lettres et les tirets.' });
       return;
@@ -431,7 +558,57 @@ async function startServer() {
       res.status(404).json({ ok: false, message: 'Code invalide. Vérifie les lettres et les tirets.' });
       return;
     }
-    res.json({ ok: true, target, message: 'Code accepté. Bon visionnage !' });
+
+    // Attribute affiliate commission once per access code if linked or referred
+    const linkedCreatorId = serverState.config.codeAffiliates?.[normalized];
+    const creator = linkedCreatorId
+      ? serverState.affiliates.find((a) => a.id === linkedCreatorId && a.active)
+      : refNormalized
+      ? serverState.affiliates.find((a) => a.code === refNormalized && a.active)
+      : undefined;
+
+    let attributedCreator: { code: string; name: string; commissionRate: number } | undefined;
+    if (creator) {
+      const alreadyCredited = serverState.affiliateSales.some((s) => s.accessCode === normalized);
+      if (!alreadyCredited) {
+        const isAllPass = target === '*';
+        const matchedSeries = !isAllPass
+          ? serverState.seriesList.find((s) => s.id === target)
+          : undefined;
+        const grossAmount = isAllPass ? serverState.config.prixTout : serverState.config.prixSerie;
+        const commissionAmount = Math.round((grossAmount * creator.commissionRate) / 100);
+        const sale: AffiliateSaleRecord = {
+          id: crypto.randomUUID(),
+          creatorId: creator.id,
+          creatorCode: creator.code,
+          creatorName: creator.name,
+          plan: isAllPass ? 'all' : 'series',
+          seriesId: matchedSeries?.id || (isAllPass ? undefined : target),
+          seriesTitle: matchedSeries?.t,
+          grossAmount,
+          commissionRate: creator.commissionRate,
+          commissionAmount,
+          status: 'pending',
+          source: 'code',
+          accessCode: normalized,
+          createdAt: Date.now(),
+        };
+        serverState.affiliateSales = [sale, ...serverState.affiliateSales];
+        saveState(serverState);
+      }
+      attributedCreator = {
+        code: creator.code,
+        name: creator.name,
+        commissionRate: creator.commissionRate,
+      };
+    }
+
+    res.json({
+      ok: true,
+      target,
+      attributedCreator,
+      message: 'Code accepté. Bon visionnage !',
+    });
   });
 
   app.post('/api/public/alerts', (req, res) => {
@@ -620,6 +797,9 @@ async function startServer() {
       seriesList: serverState.seriesList,
       videos: serverState.videos,
       leads: serverState.leads,
+      affiliates: serverState.affiliates,
+      affiliateSales: serverState.affiliateSales,
+      affiliateApplications: serverState.affiliateApplications,
     });
   });
 
@@ -630,6 +810,10 @@ async function startServer() {
     const wa = waRaw || serverState.config.wa;
     const prixSerie = Math.max(100, Math.min(1000000, Math.round(Number(body.prixSerie) || serverState.config.prixSerie)));
     const prixTout = Math.max(100, Math.min(1000000, Math.round(Number(body.prixTout) || serverState.config.prixTout)));
+    const rawDefRate = Number(body.defaultAffiliateRate);
+    const defaultAffiliateRate = Number.isFinite(rawDefRate)
+      ? Math.max(1, Math.min(80, Math.round(rawDefRate)))
+      : serverState.config.defaultAffiliateRate;
 
     const nextCodes: Record<string, string> = {};
     if (body.codes && typeof body.codes === 'object' && !Array.isArray(body.codes)) {
@@ -643,9 +827,272 @@ async function startServer() {
       Object.assign(nextCodes, serverState.config.codes);
     }
 
-    serverState.config = { nom, wa, prixSerie, prixTout, codes: nextCodes };
+    const nextCodeAffiliates: Record<string, string> = {};
+    if (body.codeAffiliates && typeof body.codeAffiliates === 'object' && !Array.isArray(body.codeAffiliates)) {
+      for (const [k, v] of Object.entries(body.codeAffiliates as Record<string, unknown>)) {
+        const cleanCode = k.trim().toUpperCase().slice(0, 48);
+        if (cleanCode && nextCodes[cleanCode] && typeof v === 'string' && v.trim()) {
+          nextCodeAffiliates[cleanCode] = v.trim().slice(0, 80);
+        }
+      }
+    } else if (serverState.config.codeAffiliates) {
+      for (const [k, v] of Object.entries(serverState.config.codeAffiliates)) {
+        if (nextCodes[k]) nextCodeAffiliates[k] = v;
+      }
+    }
+
+    serverState.config = {
+      nom,
+      wa,
+      prixSerie,
+      prixTout,
+      defaultAffiliateRate,
+      codes: nextCodes,
+      codeAffiliates: nextCodeAffiliates,
+    };
     saveState(serverState);
     res.json({ config: serverState.config });
+  });
+
+  // --- Admin Affiliate Creator Management Endpoints ---
+  app.post('/api/admin/affiliates', requireAdminAuth, (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 80) : '';
+    const contact = typeof body.contact === 'string' ? body.contact.trim().slice(0, 120) : '';
+    const rawCode = typeof body.code === 'string' ? body.code : '';
+    const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32);
+    const rateNum = Number(body.commissionRate);
+    const commissionRate = Number.isFinite(rateNum)
+      ? Math.max(1, Math.min(80, Number(rateNum.toFixed(1))))
+      : serverState.config.defaultAffiliateRate;
+    const active = typeof body.active === 'boolean' ? body.active : true;
+
+    if (name.length < 2 || !contact || code.length < 3) {
+      res.status(400).json({
+        error: 'Nom, contact (WhatsApp/e-mail) et code d’affiliation (min. 3 caractères) requis.',
+      });
+      return;
+    }
+
+    if (serverState.affiliates.some((a) => a.code === code)) {
+      res.status(409).json({ error: `Le code créateur « ${code} » est déjà utilisé.` });
+      return;
+    }
+
+    const created: AffiliateCreatorRecord = {
+      id: crypto.randomUUID(),
+      name,
+      contact,
+      code,
+      commissionRate,
+      active,
+      createdAt: Date.now(),
+    };
+    serverState.affiliates = [created, ...serverState.affiliates];
+    saveState(serverState);
+    res.status(201).json({ affiliate: created, affiliates: serverState.affiliates });
+  });
+
+  app.put('/api/admin/affiliates/:id', requireAdminAuth, (req, res) => {
+    const existing = serverState.affiliates.find((a) => a.id === req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Créateur affilié introuvable.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const name =
+      typeof body.name === 'string' && body.name.trim()
+        ? body.name.trim().slice(0, 80)
+        : existing.name;
+    const contact =
+      typeof body.contact === 'string' && body.contact.trim()
+        ? body.contact.trim().slice(0, 120)
+        : existing.contact;
+    const rawCode = typeof body.code === 'string' ? body.code : existing.code;
+    const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32) || existing.code;
+
+    if (serverState.affiliates.some((a) => a.id !== existing.id && a.code === code)) {
+      res.status(409).json({ error: `Le code créateur « ${code} » est déjà utilisé.` });
+      return;
+    }
+
+    const rateNum = Number(body.commissionRate);
+    const commissionRate = Number.isFinite(rateNum)
+      ? Math.max(1, Math.min(80, Number(rateNum.toFixed(1))))
+      : existing.commissionRate;
+    const active = typeof body.active === 'boolean' ? body.active : existing.active;
+
+    const updated: AffiliateCreatorRecord = {
+      ...existing,
+      name,
+      contact,
+      code,
+      commissionRate,
+      active,
+    };
+    serverState.affiliates = serverState.affiliates.map((a) => (a.id === updated.id ? updated : a));
+    saveState(serverState);
+    res.json({ affiliate: updated, affiliates: serverState.affiliates });
+  });
+
+  app.delete('/api/admin/affiliates/:id', requireAdminAuth, (req, res) => {
+    const exists = serverState.affiliates.some((a) => a.id === req.params.id);
+    if (!exists) {
+      res.status(404).json({ error: 'Créateur affilié introuvable.' });
+      return;
+    }
+    serverState.affiliates = serverState.affiliates.filter((a) => a.id !== req.params.id);
+    if (serverState.config.codeAffiliates) {
+      const cleaned: Record<string, string> = {};
+      for (const [k, v] of Object.entries(serverState.config.codeAffiliates)) {
+        if (v !== req.params.id) cleaned[k] = v;
+      }
+      serverState.config = { ...serverState.config, codeAffiliates: cleaned };
+    }
+    saveState(serverState);
+    res.json({ affiliates: serverState.affiliates, config: serverState.config });
+  });
+
+  app.post('/api/admin/affiliate-sales', requireAdminAuth, (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const creatorId = typeof body.creatorId === 'string' ? body.creatorId : '';
+    const creator = serverState.affiliates.find((a) => a.id === creatorId);
+    if (!creator) {
+      res.status(404).json({ error: 'Créateur affilié introuvable.' });
+      return;
+    }
+    const plan: 'series' | 'all' = body.plan === 'all' ? 'all' : 'series';
+    const seriesId = typeof body.seriesId === 'string' ? body.seriesId : undefined;
+    const matchedSeries = seriesId
+      ? serverState.seriesList.find((s) => s.id === seriesId)
+      : undefined;
+
+    const defaultGross = plan === 'all' ? serverState.config.prixTout : serverState.config.prixSerie;
+    const rawGross = Number(body.grossAmount);
+    const grossAmount =
+      Number.isFinite(rawGross) && rawGross >= 100
+        ? Math.min(10000000, Math.round(rawGross))
+        : defaultGross;
+    const commissionRate = creator.commissionRate;
+    const commissionAmount = Math.round((grossAmount * commissionRate) / 100);
+
+    const sale: AffiliateSaleRecord = {
+      id: crypto.randomUUID(),
+      creatorId: creator.id,
+      creatorCode: creator.code,
+      creatorName: creator.name,
+      plan,
+      seriesId: matchedSeries?.id,
+      seriesTitle: matchedSeries?.t,
+      grossAmount,
+      commissionRate,
+      commissionAmount,
+      status: body.status === 'paid' ? 'paid' : 'pending',
+      source: 'manual',
+      createdAt: Date.now(),
+      paidAt: body.status === 'paid' ? Date.now() : undefined,
+    };
+
+    serverState.affiliateSales = [sale, ...serverState.affiliateSales];
+    saveState(serverState);
+    res.status(201).json({ sale, affiliateSales: serverState.affiliateSales });
+  });
+
+  app.put('/api/admin/affiliate-sales/:id', requireAdminAuth, (req, res) => {
+    const sale = serverState.affiliateSales.find((s) => s.id === req.params.id);
+    if (!sale) {
+      res.status(404).json({ error: 'Transaction d’affiliation introuvable.' });
+      return;
+    }
+    const nextStatus: 'pending' | 'paid' = req.body?.status === 'paid' ? 'paid' : 'pending';
+    serverState.affiliateSales = serverState.affiliateSales.map((s) =>
+      s.id === sale.id
+        ? {
+            ...s,
+            status: nextStatus,
+            paidAt: nextStatus === 'paid' ? Date.now() : undefined,
+          }
+        : s
+    );
+    saveState(serverState);
+    res.json({ affiliateSales: serverState.affiliateSales });
+  });
+
+  app.delete('/api/admin/affiliate-sales/:id', requireAdminAuth, (req, res) => {
+    serverState.affiliateSales = serverState.affiliateSales.filter((s) => s.id !== req.params.id);
+    saveState(serverState);
+    res.json({ affiliateSales: serverState.affiliateSales });
+  });
+
+  app.post('/api/admin/affiliates/:id/payout', requireAdminAuth, (req, res) => {
+    const creator = serverState.affiliates.find((a) => a.id === req.params.id);
+    if (!creator) {
+      res.status(404).json({ error: 'Créateur affilié introuvable.' });
+      return;
+    }
+    const now = Date.now();
+    serverState.affiliateSales = serverState.affiliateSales.map((s) =>
+      s.creatorId === creator.id && s.status === 'pending'
+        ? { ...s, status: 'paid', paidAt: now }
+        : s
+    );
+    saveState(serverState);
+    res.json({ affiliateSales: serverState.affiliateSales });
+  });
+
+  app.post('/api/admin/affiliate-applications/:id/approve', requireAdminAuth, (req, res) => {
+    const appRecord = serverState.affiliateApplications.find((a) => a.id === req.params.id);
+    if (!appRecord) {
+      res.status(404).json({ error: 'Demande introuvable.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawRate = Number(body.commissionRate);
+    const commissionRate = Number.isFinite(rawRate)
+      ? Math.max(1, Math.min(80, Number(rawRate.toFixed(1))))
+      : serverState.config.defaultAffiliateRate;
+
+    const basePrefix = appRecord.name
+      .toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 6) || 'CREA';
+    let candidateCode =
+      typeof body.code === 'string' && body.code.trim()
+        ? body.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32)
+        : `${basePrefix}-${Math.floor(10 + Math.random() * 89)}`;
+    while (serverState.affiliates.some((a) => a.code === candidateCode)) {
+      candidateCode = `${basePrefix}-${Math.floor(100 + Math.random() * 899)}`;
+    }
+
+    const created: AffiliateCreatorRecord = {
+      id: crypto.randomUUID(),
+      name: appRecord.name,
+      contact: appRecord.contact,
+      code: candidateCode,
+      commissionRate,
+      active: true,
+      createdAt: Date.now(),
+    };
+    serverState.affiliates = [created, ...serverState.affiliates];
+    serverState.affiliateApplications = serverState.affiliateApplications.filter(
+      (a) => a.id !== appRecord.id
+    );
+    saveState(serverState);
+    res.status(201).json({
+      affiliate: created,
+      affiliates: serverState.affiliates,
+      affiliateApplications: serverState.affiliateApplications,
+    });
+  });
+
+  app.delete('/api/admin/affiliate-applications/:id', requireAdminAuth, (req, res) => {
+    serverState.affiliateApplications = serverState.affiliateApplications.filter(
+      (a) => a.id !== req.params.id
+    );
+    saveState(serverState);
+    res.json({ affiliateApplications: serverState.affiliateApplications });
   });
 
   app.post('/api/admin/series', requireAdminAuth, (req, res) => {
@@ -907,6 +1354,9 @@ async function startServer() {
       seriesList: serverState.seriesList,
       videos: serverState.videos,
       leads: serverState.leads,
+      affiliates: serverState.affiliates,
+      affiliateSales: serverState.affiliateSales,
+      affiliateApplications: serverState.affiliateApplications,
     });
   });
 
