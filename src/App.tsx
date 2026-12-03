@@ -7,7 +7,6 @@ import {
   isSeriesUnlocked,
 } from './data/catalog';
 import { useAdminAuth } from './hooks/useAdminAuth';
-import { buildOfflineEpisodeKey, useOfflineEpisodes } from './hooks/useOfflineEpisodes';
 import { PushAlertRecord, usePushNotifications } from './hooks/usePushNotifications';
 import { useRideauStore } from './hooks/useRideauStore';
 import { useThemeMode } from './hooks/useThemeMode';
@@ -16,7 +15,6 @@ import { AdminAuthGate } from './components/AdminAuthGate';
 import { AffiliatePortalModal } from './components/AffiliatePortalModal';
 import { MobileTabBar } from './components/MobileTabBar';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { OfflineLibraryCard } from './components/OfflineLibraryCard';
 import { PaywallModal } from './components/PaywallModal';
 import { PlayerOverlay } from './components/PlayerOverlay';
 import { PosterArt } from './components/PosterArt';
@@ -165,17 +163,17 @@ export default function App() {
     [isAdmin, unlocks]
   );
 
-  const {
-    cachedEpisodes,
-    offlineList,
-    downloading: downloadingEpisodes,
-    totalCachedBytes,
-    storageEstimate,
-    cacheEpisode,
-    cacheAllUnlockedForSeries,
-    removeCachedEpisode,
-    clearAllOfflineEpisodes,
-  } = useOfflineEpisodes(seriesList, videos, effectiveUnlocks, passExpiry, isAdmin);
+  // Purge any previously cached episode files or metadata from local browser storage
+  useEffect(() => {
+    try {
+      localStorage.removeItem('rideau_offline_episodes');
+    } catch {
+      // Ignore storage errors
+    }
+    if (typeof window !== 'undefined' && 'caches' in window) {
+      void window.caches.delete('rideau-offline-episodes-v1').catch(() => {});
+    }
+  }, []);
 
   const categories = useMemo(
     () => ['Tout', ...Array.from(new Set(seriesList.map((s) => s.cat)))],
@@ -388,7 +386,7 @@ export default function App() {
 
   return (
     <div className="min-h-dvh bg-[var(--rideau-bg)] text-[var(--rideau-text)] pb-24 md:pb-12 transition-colors duration-200">
-      <OfflineIndicator offlineCount={offlineList.length} />
+      <OfflineIndicator />
       <PushToastBanner
         toast={pushToast}
         onOpenAlert={handleOpenAlert}
@@ -417,12 +415,6 @@ export default function App() {
             isFavorite={favorites.includes(activeSeries.id)}
             isAdmin={isAdmin}
             userRating={userRatings[activeSeries.id]}
-            seriesVideos={videos[activeSeries.id] || []}
-            cachedEpisodes={cachedEpisodes}
-            downloadingEpisodes={downloadingEpisodes}
-            onCacheEpisode={(targetSeries, ep) => cacheEpisode(targetSeries, ep)}
-            onCacheAllUnlocked={(targetSeries) => cacheAllUnlockedForSeries(targetSeries)}
-            onRemoveCachedEpisode={removeCachedEpisode}
             onBack={handleGoHome}
             onPlayEpisode={handlePlayEpisode}
             onOpenPaywall={(id) => setPaywallSeriesId(id)}
@@ -485,21 +477,6 @@ export default function App() {
                 ))}
               </div>
             )}
-
-            <div className="rounded-2xl border border-[var(--rideau-border)] bg-[var(--rideau-surface)] p-6">
-              <OfflineLibraryCard
-                offlineList={offlineList}
-                totalCachedBytes={totalCachedBytes}
-                storageEstimate={storageEstimate}
-                onPlayEpisode={handlePlayEpisode}
-                onRemoveEpisode={(seriesId, episodeNum) => {
-                  void removeCachedEpisode(seriesId, episodeNum);
-                }}
-                onClearAll={() => {
-                  void clearAllOfflineEpisodes();
-                }}
-              />
-            </div>
           </section>
         ) : activeSection === 'pass' ? (
           /* Pass 30 jours & Code Section */
@@ -1077,32 +1054,21 @@ export default function App() {
       <PWAInstallBanner />
 
       {/* Fullscreen 9:16 Vertical Video Player */}
-      {playing && playingSeries && (() => {
-        const playingKey = buildOfflineEpisodeKey(playingSeries.id, playing.episodeNum);
-        const cachedRecord = cachedEpisodes[playingKey];
-        const isCachedOffline = Boolean(cachedRecord && cachedRecord.expiresAt > Date.now());
-        return (
-          <PlayerOverlay
-            series={playingSeries}
-            episodeNum={playing.episodeNum}
-            videos={videos}
-            unlocks={effectiveUnlocks}
-            watchedEpisodes={progress[playingSeries.id]?.watched || []}
-            isCachedOffline={isCachedOffline}
-            downloadProgress={downloadingEpisodes[playingKey]}
-            onCacheEpisode={() => cacheEpisode(playingSeries, playing.episodeNum)}
-            onRemoveCachedEpisode={() =>
-              removeCachedEpisode(playingSeries.id, playing.episodeNum)
-            }
-            onClose={() => setPlaying(null)}
-            onSelectEpisode={(ep) => handlePlayEpisode(playingSeries.id, ep)}
-            onRequestUnlock={(id) => {
-              setPlaying(null);
-              setPaywallSeriesId(id);
-            }}
-          />
-        );
-      })()}
+      {playing && playingSeries && (
+        <PlayerOverlay
+          series={playingSeries}
+          episodeNum={playing.episodeNum}
+          videos={videos}
+          unlocks={effectiveUnlocks}
+          watchedEpisodes={progress[playingSeries.id]?.watched || []}
+          onClose={() => setPlaying(null)}
+          onSelectEpisode={(ep) => handlePlayEpisode(playingSeries.id, ep)}
+          onRequestUnlock={(id) => {
+            setPlaying(null);
+            setPaywallSeriesId(id);
+          }}
+        />
+      )}
 
       {/* Mobile Money Paywall & Code Redemption Modal */}
       {paywallSeriesId !== undefined && (
@@ -1145,16 +1111,6 @@ export default function App() {
           pushPreferences={pushPreferences}
           pushStatusMessage={pushStatusMessage}
           pushHistory={pushHistory}
-          offlineList={offlineList}
-          totalCachedBytes={totalCachedBytes}
-          storageEstimate={storageEstimate}
-          onPlayOfflineEpisode={handlePlayEpisode}
-          onRemoveOfflineEpisode={(seriesId, episodeNum) => {
-            void removeCachedEpisode(seriesId, episodeNum);
-          }}
-          onClearOfflineEpisodes={() => {
-            void clearAllOfflineEpisodes();
-          }}
           onEnablePush={() => void enableNotifications()}
           onDisablePush={() => void disableNotifications()}
           onTogglePushCategory={togglePushCategory}

@@ -92,16 +92,3 @@ export type WatchProgressMap = Record<string, EpisodeProgress>;
 export type PaymentMethod = 'Orange Money' | 'MTN MoMo' | 'Wave';
 
 export type AppSection = 'catalogue' | 'liste' | 'pass' | 'admin';
-
-export interface OfflineEpisodeRecord {
-  key: string; // `${seriesId}::${episodeNum}`
-  seriesId: string;
-  seriesTitle: string;
-  episodeNum: number;
-  episodeTitle: string;
-  videoUrl: string;
-  kind: 'video' | 'preview';
-  sizeBytes: number;
-  cachedAt: number;
-  expiresAt: number;
-}

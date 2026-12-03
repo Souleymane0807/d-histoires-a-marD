@@ -1,21 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Check,
   ChevronLeft,
   ChevronRight,
-  Download,
   Film,
-  HardDriveDownload,
   ListVideo,
-  Loader2,
   Lock,
   Pause,
   Play,
   X,
 } from 'lucide-react';
 import { isEpisodeUnlocked, parseVideoSource } from '../data/catalog';
-import { OfflineDownloadProgress } from '../hooks/useOfflineEpisodes';
-import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { Series, UnlockMap, VideosMap } from '../types';
 
 interface PlayerOverlayProps {
@@ -24,10 +18,6 @@ interface PlayerOverlayProps {
   videos: VideosMap;
   unlocks: UnlockMap;
   watchedEpisodes: number[];
-  isCachedOffline?: boolean;
-  downloadProgress?: OfflineDownloadProgress;
-  onCacheEpisode?: () => Promise<{ ok: boolean; error?: string }>;
-  onRemoveCachedEpisode?: () => Promise<void>;
   onClose: () => void;
   onSelectEpisode: (episodeNum: number) => void;
   onRequestUnlock: (seriesId: string) => void;
@@ -39,19 +29,13 @@ export const PlayerOverlay: React.FC<PlayerOverlayProps> = ({
   videos,
   unlocks,
   watchedEpisodes,
-  isCachedOffline = false,
-  downloadProgress,
-  onCacheEpisode,
-  onRemoveCachedEpisode,
   onClose,
   onSelectEpisode,
   onRequestUnlock,
 }) => {
-  const isOnline = useOnlineStatus();
   const [showEpisodeDrawer, setShowEpisodeDrawer] = useState(false);
   const [isPlayingPreview, setIsPlayingPreview] = useState(true);
   const [previewProgress, setPreviewProgress] = useState(0);
-  const [cacheError, setCacheError] = useState<string | null>(null);
 
   const rawVideo = (videos[series.id] || [])[episodeNum - 1];
   const parsed = parseVideoSource(rawVideo);
@@ -64,7 +48,6 @@ export const PlayerOverlay: React.FC<PlayerOverlayProps> = ({
   useEffect(() => {
     setPreviewProgress(0);
     setIsPlayingPreview(true);
-    setCacheError(null);
   }, [series.id, episodeNum]);
 
   // Simulated scene playback timer when no video URL is attached yet
@@ -140,77 +123,19 @@ export const PlayerOverlay: React.FC<PlayerOverlayProps> = ({
           <p className="truncate text-sm font-semibold text-[var(--rideau-text)]">{series.t}</p>
           <p className="text-xs text-[var(--rideau-muted)] tabular-nums">
             Épisode {episodeNum}/{series.eps}
-            {isCachedOffline ? ' · Hors ligne' : ''}
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {parsed.kind !== 'youtube' && onCacheEpisode && (
-            <button
-              type="button"
-              disabled={Boolean(downloadProgress)}
-              onClick={async () => {
-                setCacheError(null);
-                if (isCachedOffline && onRemoveCachedEpisode) {
-                  await onRemoveCachedEpisode();
-                } else {
-                  const res = await onCacheEpisode();
-                  if (!res.ok && res.error) setCacheError(res.error);
-                }
-              }}
-              aria-label={
-                downloadProgress
-                  ? `Mise en cache ${downloadProgress.percent}%`
-                  : isCachedOffline
-                  ? 'Épisode en cache hors ligne (cliquer pour retirer)'
-                  : 'Télécharger pour lecture hors ligne'
-              }
-              title={
-                isCachedOffline
-                  ? 'Disponible hors ligne (cliquer pour supprimer)'
-                  : 'Télécharger pour lecture hors ligne'
-              }
-              className={`flex min-h-[42px] min-w-[42px] items-center justify-center rounded-full px-3 text-xs font-semibold transition-colors ${
-                isCachedOffline
-                  ? 'bg-[#5be3a0]/15 text-[#5be3a0] border border-[#5be3a0]/35'
-                  : 'bg-[var(--rideau-surface-2)] text-[var(--rideau-text)] hover:bg-[var(--rideau-surface-3)]'
-              }`}
-            >
-              {downloadProgress ? (
-                <span className="inline-flex items-center gap-1 tabular-nums text-[#ffb020]">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  <span>{downloadProgress.percent}%</span>
-                </span>
-              ) : isCachedOffline ? (
-                <Check className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Download className="h-4 w-4 text-[#ffb020]" aria-hidden="true" />
-              )}
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setShowEpisodeDrawer((v) => !v)}
-            aria-expanded={showEpisodeDrawer}
-            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--rideau-surface-2)] px-3.5 py-2 text-sm font-medium text-[var(--rideau-text)] transition-colors hover:bg-[var(--rideau-surface-3)]"
-          >
-            <ListVideo className="h-4 w-4 text-[#ffb020]" aria-hidden="true" />
-            <span>Liste</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setShowEpisodeDrawer((v) => !v)}
+          aria-expanded={showEpisodeDrawer}
+          className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--rideau-surface-2)] px-4 py-2 text-sm font-medium text-[var(--rideau-text)] transition-colors hover:bg-[var(--rideau-surface-3)]"
+        >
+          <ListVideo className="h-4 w-4 text-[#ffb020]" aria-hidden="true" />
+          <span>Liste</span>
+        </button>
       </div>
-
-      {(!isOnline && isCachedOffline) && (
-        <div className="flex items-center gap-1.5 text-xs font-medium text-[#5be3a0]">
-          <HardDriveDownload className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Lecture depuis le cache local hors ligne</span>
-        </div>
-      )}
-
-      {cacheError && (
-        <p className="text-xs font-medium text-[#ff4d6d]">{cacheError}</p>
-      )}
 
       {/* Vertical 9:16 Theater Frame */}
       <div
@@ -224,6 +149,8 @@ export const PlayerOverlay: React.FC<PlayerOverlayProps> = ({
             key={parsed.src}
             src={parsed.src}
             controls
+            controlsList="nodownload"
+            onContextMenu={(e) => e.preventDefault()}
             autoPlay
             playsInline
             onEnded={handleNext}

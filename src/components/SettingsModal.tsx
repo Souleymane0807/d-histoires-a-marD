@@ -1,10 +1,7 @@
 import React from 'react';
 import { Check, Moon, ShieldCheck, Sparkles, X } from 'lucide-react';
-import { StorageEstimateInfo } from '../hooks/useOfflineEpisodes';
 import { PushAlertRecord, PushPreferences } from '../hooks/usePushNotifications';
 import { RideauTheme } from '../hooks/useThemeMode';
-import { OfflineEpisodeRecord } from '../types';
-import { OfflineLibraryCard } from './OfflineLibraryCard';
 import { PushPreferencesCard } from './PushNotificationsPanel';
 import { PWAInstallButton } from './PWAInstallBanner';
 
@@ -15,12 +12,6 @@ interface SettingsModalProps {
   pushPreferences: PushPreferences;
   pushStatusMessage: string | null;
   pushHistory: PushAlertRecord[];
-  offlineList: OfflineEpisodeRecord[];
-  totalCachedBytes: number;
-  storageEstimate: StorageEstimateInfo;
-  onPlayOfflineEpisode: (seriesId: string, episodeNum: number) => void;
-  onRemoveOfflineEpisode: (seriesId: string, episodeNum: number) => void;
-  onClearOfflineEpisodes: () => void;
   onEnablePush: () => void;
   onDisablePush: () => void;
   onTogglePushCategory: (key: 'newSeries' | 'newEpisodes') => void;
@@ -38,12 +29,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   pushPreferences,
   pushStatusMessage,
   pushHistory,
-  offlineList,
-  totalCachedBytes,
-  storageEstimate,
-  onPlayOfflineEpisode,
-  onRemoveOfflineEpisode,
-  onClearOfflineEpisodes,
   onEnablePush,
   onDisablePush,
   onTogglePushCategory,
@@ -180,25 +165,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onOpenAlert(alert);
               }}
               onClearHistory={onClearPushHistory}
-            />
-          </section>
-
-          {/* Local Offline Episode Cache */}
-          <section
-            aria-label="Cache local hors ligne"
-            className="border-t border-[var(--rideau-border)] pt-5"
-          >
-            <OfflineLibraryCard
-              compact
-              offlineList={offlineList}
-              totalCachedBytes={totalCachedBytes}
-              storageEstimate={storageEstimate}
-              onPlayEpisode={(seriesId, episodeNum) => {
-                onClose();
-                onPlayOfflineEpisode(seriesId, episodeNum);
-              }}
-              onRemoveEpisode={onRemoveOfflineEpisode}
-              onClearAll={onClearOfflineEpisodes}
             />
           </section>
 
